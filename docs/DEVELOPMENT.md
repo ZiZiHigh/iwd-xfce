@@ -1,34 +1,34 @@
-# Vývoj
+# Development
 
-Poznámky pro údržbu. Uživatelská dokumentace je v [`../README.md`](../README.md)
-a problémy z provozu v [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md).
+Maintenance notes. User documentation is in [`../README.md`](../README.md) and
+operational issues in [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md).
 
-## Struktura
+## Structure
 
 ```
-Cargo.toml                 workspace, release profil, sdílené závislosti
-Cargo.lock                 trackovaný (reprodukovatelný build)
+Cargo.toml                 workspace, release profile, shared dependencies
+Cargo.lock                 tracked (reproducible builds)
 deny.toml                  cargo-deny: advisories, bans, licenses, sources
 crates/iwd-core/
-  src/lib.rs               veřejné API, typy Status/Network, Error, testy
-  src/dbus.rs              zbus backend + D-Bus agent pro passphrase
-  src/iwctl.rs             iwctl fallback a parsery výstupu + testy
+  src/lib.rs               public API, Status/Network types, Error, tests
+  src/dbus.rs              zbus backend + D-Bus agent for passphrases
+  src/iwctl.rs             iwctl fallback and output parsers + tests
 crates/iwd-applet/
-  src/main.rs              --genmon (výchozí), --json, --toggle, --help
+  src/main.rs              --genmon (default), --json, --toggle, --help
 crates/iwd-gui/
-  src/main.rs              GTK3 okno, CSS, dialogy, worker vlákna
-docs/                      tento soubor a troubleshooting
+  src/main.rs              GTK3 window, CSS, dialogs, worker threads
+docs/                      this file, troubleshooting, screenshot
 ```
 
-Závislosti jsou v `[workspace.dependencies]` v kořenovém `Cargo.toml`.
-Crates používají `workspace = true`; výjimka je `async-channel` jen v
-`iwd-gui`. `iwd-core` je v crate manifestech uvedené s `version = "0.1.0"` i
-`path` — `cargo deny` jinak hlásí wildcard závislost.
+Dependencies are in `[workspace.dependencies]` in the root `Cargo.toml`.
+Crates use `workspace = true`; the exception is `async-channel` only in
+`iwd-gui`. `iwd-core` is listed in crate manifests with both `version = "0.1.0"`
+and `path` — otherwise `cargo deny` reports a wildcard dependency.
 
 Toolchain: Rust 1.100.1, edition 2024 (workspace `resolver = "3"`).
-`rust-version = "1.100"` je v `[workspace.package]`.
+`rust-version = "1.100"` is in `[workspace.package]`.
 
-## Build a kontrola
+## Build and checks
 
 ```bash
 cargo check --workspace --all-targets
@@ -39,7 +39,7 @@ cargo audit
 cargo deny check
 ```
 
-Release profil v kořenovém `Cargo.toml`:
+Release profile in the root `Cargo.toml`:
 
 ```toml
 [profile.release]
@@ -50,9 +50,9 @@ panic = "abort"
 strip = true
 ```
 
-LTO je pomalé (~2,5 minuty na tomto stroji), ale binárky mají ~1,2–1,3 MB.
+LTO is slow (~2.5 minutes on this machine), but the binaries are ~1.2–1.3 MB.
 
-Ověření výstupu appletu:
+Checking the applet output:
 
 ```bash
 target/release/iwd-applet --genmon | python3 -c \
@@ -60,101 +60,103 @@ target/release/iwd-applet --genmon | python3 -c \
 target/release/iwd-applet --json | python3 -m json.tool >/dev/null
 ```
 
-Měření appletu (bez `/usr/bin/time`, ten na stroji není): použij
-`python3` s `os.wait4` a `ru_maxrss`, případně `time.perf_counter()`.
-Měření GUI: spusť `target/release/iwd-gui` na pozadí, přečti
-`/proc/$PID/status` (`VmRSS`) a `/proc/$PID/smaps_rollup` (`Pss`), pak `kill`.
+Measuring the applet (there is no `/usr/bin/time` on the machine): use
+`python3` with `os.wait4` and `ru_maxrss`, or `time.perf_counter()`.
+Measuring the GUI: start `target/release/iwd-gui` in the background, read
+`/proc/$PID/status` (`VmRSS`) and `/proc/$PID/smaps_rollup` (`Pss`), then `kill`.
 
 ## iwd-core
 
-Všechno je synchronní. GUI si `Iwd` vytváří ve worker vlákně, applet je
-krátkodobý proces. Datové typy (`Status`, `Network`) jsou `Serialize` i
-`Deserialize` — `--json` je jen `serde_json::to_string_pretty(&status)`.
+Everything is synchronous. The GUI creates `Iwd` in a worker thread; the
+applet is a short-lived process. Data types (`Status`, `Network`) are both
+`Serialize` and `Deserialize` — `--json` is just
+`serde_json::to_string_pretty(&status)`.
 
 ### D-Bus backend (`dbus.rs`)
 
-- `discover()`: `org.freedesktop.DBus.ObjectManager.GetManagedObjects` na `/`
-  v destinaci `net.connman.iwd`, najde první objekt implementující
+- `discover()`: `org.freedesktop.DBus.ObjectManager.GetManagedObjects` at `/`
+  on destination `net.connman.iwd`, finds the first object implementing
   `net.connman.iwd.Station`.
-- `status()`: čte properties `Station` (`State`, `ConnectedNetwork`,
-  `Scanning`, `Powered`), `ConnectedNetwork` je object path na `Network`
-  objekt, ze kterého bere `Name`, `Type`, `SignalStrength`; IPv4 doplní
-  `ipv4_for(device)`.
-- `list_networks()`: `Station.GetOrderedNetworks` vrací pole dvojic
-  `(object_path, int16 rssi)` kde RSSI je v setinách dBm (`-5600` = -56 dBm).
-  Pro každý objekt přečte `Name`, `Type`, `KnownNetwork`; jméno porovná se
-  stavem kvůli `connected`.
-- `scan()`: `Station.Scan()`. Chybu `Busy`/`InProgress` bere `lib.rs` jako
-  úspěch. `scan_and_wait()` pošle scan, počká 350 ms, pak polluje `Scanning`
-  každých 250 ms do timeoutu (výchozí 10 s v GUI).
-- `connect(device, ssid, passphrase)`: vytvoří `Proxy` na `net.connman.iwd.AgentManager`
-  na `/net/connman/iwd`, zaregistruje lokální agent objekt
-  (`Agent::new(passphrase)`) na `/org/iwd_xfce/Agent` a zavolá
-  `Station.Connect(network_path)`. Agent implementuje
-  `RequestPassphrase(object)` přes `#[zbus::interface]`. Po dokončení se
-  registrace zruší.
-- `forget(ssid)`: `KnownNetwork.Forget()` na objektu známé sítě.
-- `set_powered(device, on)`: `Station.Powered` přes `Properties.Set`.
+- `status()`: reads `Station` properties (`State`, `ConnectedNetwork`,
+  `Scanning`, `Powered`); `ConnectedNetwork` is an object path to the `Network`
+  object, from which it reads `Name`, `Type`, `SignalStrength`; IPv4 is filled
+  in by `ipv4_for(device)`.
+- `list_networks()`: `Station.GetOrderedNetworks` returns an array of pairs
+  `(object_path, int16 rssi)` where RSSI is in hundredths of dBm (`-5600` =
+  -56 dBm). For each object it reads `Name`, `Type`, `KnownNetwork`; compares
+  the name with the current state for `connected`.
+- `scan()`: `Station.Scan()`. A `Busy`/`InProgress` error is treated as success
+  by `lib.rs`. `scan_and_wait()` sends the scan, waits 350 ms, then polls
+  `Scanning` every 250 ms until timeout (default 10 s in the GUI).
+- `connect(device, ssid, passphrase)`: creates a `Proxy` for
+  `net.connman.iwd.AgentManager` at `/net/connman/iwd`, registers a local agent
+  object (`Agent::new(passphrase)`) at `/org/iwd_xfce/Agent`, and calls
+  `Station.Connect(network_path)`. The agent implements
+  `RequestPassphrase(object)` via `#[zbus::interface]`. The registration is
+  removed when done.
+- `forget(ssid)`: `KnownNetwork.Forget()` on the known network object.
+- `set_powered(device, on)`: `Station.Powered` via `Properties.Set`.
 
-Pozor na zbus 6: blocking API neexistuje, používá se `zbus::block_on`;
-`Proxy::new(&conn, dest, path, iface).await`; builder settery vrací `Self`,
-ne `Result`; `OwnedVariant` umí `TryFrom<&OwnedVariant>` jen pro `&str`/`bool`,
-pro `String` je potřeba `try_clone()`.
+Watch out for zbus 6: there is no blocking API, use `zbus::block_on`;
+`Proxy::new(&conn, dest, path, iface).await`; builder setters return `Self`,
+not `Result`; `OwnedVariant` implements `TryFrom<&OwnedVariant>` only for
+`&str`/`bool`, for `String` use `try_clone()`.
 
 ### iwctl fallback (`iwctl.rs`)
 
-Použije se, když D-Bus `discover()` selže. Parsery jsou testované na
-fixturách z reálného `iwctl`:
+Used when D-Bus `discover()` fails. Parsers are tested against fixtures from
+real `iwctl`:
 
-- `strip_ansi()` odstraní CSI i OSC sekvence.
-- `parse_networks()` čte sloupce z hlavičky tabulky; když je řádek delší než
-  hlavička (dlouhé SSID posunou sloupce), parsuje zprava: poslední token je
-  signál, před ním security (i víceslovné `wep (unsupported)`), zbytek SSID.
-- Signál: `rssi-dbms` dává `-4400` = -44 dBm, `rssi_to_percent()` přepočítá
-  na 0..=100. Starší výstup s hvězdičkami dá `rssi: None` a odhad procent.
-- Skryté sítě: prázdný název → `ssid: ""`, `hidden: true`. GUI je zobrazí jako
-  „Skrytá síť“ bez tlačítka Připojit.
-- `connect()` volá `iwctl --dont-ask --passphrase <heslo> station <dev> connect <ssid>`
-  (nebo bez `--passphrase` pro otevřené sítě). SSID je samostatný argument
-  `Command::arg`, žádný shell.
+- `strip_ansi()` removes CSI and OSC sequences.
+- `parse_networks()` reads columns from the table header; when a row is longer
+  than the header (long SSIDs shift columns), it parses from the right: the
+  last token is signal, before it security (including multi-word `wep
+  (unsupported)`), the rest is the SSID.
+- Signal: `rssi-dbms` gives `-4400` = -44 dBm, `rssi_to_percent()` converts to
+  0..=100. Older output with stars gives `rssi: None` and estimated percent.
+- Hidden networks: empty name → `ssid: ""`, `hidden: true`. The GUI shows them
+  as "Hidden network" without a Connect button.
+- `connect()` calls `iwctl --dont-ask --passphrase <pass> station <dev>
+  connect <ssid>` (or without `--passphrase` for open networks). The SSID is a
+  separate `Command::arg` argument, no shell.
 
-### Přidávání nových operací
+### Adding new operations
 
-Do `Iwd` přidej metodu, která přepne podle `self.backend`, a implementuj ji v
-`dbus.rs` i `iwctl.rs`. Chybové stavy mapuj na `Error` v `lib.rs` (D-Bus
-`MethodError` názvy `net.connman.iwd.*` jsou přeložené v `map_dbus`).
-Když přidáš typ s poli, dej jim `#[serde(skip_serializing_if = "Option::is_none")]`
-jako u `Status`, ať JSON není plný `null`.
+Add a method to `Iwd` that dispatches on `self.backend`, and implement it in
+both `dbus.rs` and `iwctl.rs`. Map error states to `Error` in `lib.rs` (D-Bus
+`MethodError` names `net.connman.iwd.*` are translated in `map_dbus`). For new
+types with optional fields, add
+`#[serde(skip_serializing_if = "Option::is_none")]` like in `Status`, so JSON
+isn't full of `null`s.
 
 ## iwd-applet
 
-`main.rs` je malý dispatcher podle `std::env::args().nth(1)`:
+`main.rs` is a small dispatcher on `std::env::args().nth(1)`:
 
-- bez argumentu nebo `--genmon`: `Iwd::new().and_then(|i| i.status())`, výstup
-  `render_genmon` — `<icon>`, `<iconclick>iwd-gui</iconclick>`, `<tool>` (žádný
-  `<txt>`, panel zobrazí jen ikonu). Při chybě `render_error` vypíše
-  disconnected ikonu se stejným `<iconclick>`.
-- `--json`: stav jako pretty JSON; při chybě `{"error": "..."}` a exit 1.
-- `--toggle`: `toggle_power()` (přepne rádio) a vypíše stav.
-- `-h`/`--help` a neznámý argument (exit 2).
+- no argument or `--genmon`: `Iwd::new().and_then(|i| i.status())`, output from
+  `render_genmon` — `<icon>`, `<iconclick>iwd-gui</iconclick>`, `<tool>` (no
+  `<txt>`, so the panel shows only the icon). On error `render_error` prints a
+  disconnected icon with the same `<iconclick>`.
+- `--json`: state as pretty JSON; on error `{"error": "..."}` and exit 1.
+- `--toggle`: `toggle_power()` (toggles the radio) and prints the new state.
+- `-h`/`--help` and unknown argument (exit 2).
 
-`escape_xml` v `main.rs` escapuje `& < >` i v tooltipu a nahrazuje kontrolní
-znaky < 0x20 (mimo `\t \n \r`, které XML 1.0 nepovoluje jinde než v textu —
-stejně se hodí je nahradit mezerou). Ikony podle procent: ≥75 excellent,
-≥50 good, ≥25 ok, jinak weak; disconnected/acquiring mají vlastní ikonu.
-Testy pokrývají escaping a renderování stavů (včetně toho, že výstup
-neobsahuje `<txt>`).
+`escape_xml` in `main.rs` escapes `& < >` in the tooltip and removes control
+characters < 0x20 (they aren't valid in XML 1.0; `\t \n \r` are kept). The icon
+depends on signal percent: ≥75 excellent, ≥50 good, ≥25 ok, otherwise weak;
+disconnected/acquiring states have their own icons. Tests cover escaping and
+state rendering (including that the output contains no `<txt>`).
 
 ## iwd-gui
 
-GTK3 (`gtk` 0.19, `glib` 0.22). Jediný soubor `main.rs`, žádné `.ui` soubory.
-Styly jsou v `const CSS` (tmavé barvy, `@keyframes pulse` na opacity,
-`.fade-in` s `transition: opacity`). GTK3 CSS neumí `transform`, takže žádné
-posuny/scale v CSS nejsou; `box-shadow` funguje.
+GTK3 (`gtk` 0.19, `glib` 0.22). A single `main.rs`, no `.ui` files. Styles are
+in `const CSS` (dark colors, `@keyframes pulse` on opacity, `.fade-in` with
+`transition: opacity`). GTK3 CSS doesn't support `transform`, so there are no
+CSS shifts/scales; `box-shadow` works.
 
-### Vlákna
+### Threads
 
-GTK widgety nejsou `Send`. Vzor pro každou síťovou operaci:
+GTK widgets are not `Send`. Pattern for every network operation:
 
 ```rust
 fn spawn_bg<T, F, D>(work: F, done: D)
@@ -163,57 +165,58 @@ where
     T: Send + 'static,
     D: FnOnce(Result<T, String>) + 'static,
 {
-    // bounded(1) kanál, std::thread::spawn(work), výsledek pošle tx,
-    // hlavní vlákno poslouchá přes glib::spawn_future_local(async move { ... })
+    // bounded(1) channel, std::thread::spawn(work), sends result via tx,
+    // main thread listens via glib::spawn_future_local(async move { ... })
 }
 ```
 
-`done` se volá v hlavním vlákně (přes `glib::spawn_future_local`), takže v
-něm můžeš sahat na widgety. `glib::MainContext::invoke` nejde použít — chce
-`Send + 'static` closure, a widgety `Send` nejsou.
+`done` runs on the main thread (via `glib::spawn_future_local`), so it can
+touch widgets. `glib::MainContext::invoke` cannot be used — it requires a
+`Send + 'static` closure, and widgets aren't `Send`.
 
-`refresh(scan)` vytvoří nový `Iwd`, případně zavolá `scan_and_wait(10 s)`,
-pak `status()` a `list_networks()`. Během toho `set_busy(true)` zobrazí
-spinner a vypne tlačítka. Chyby jdou do error labelu (`set_error`).
+`refresh(scan)` creates a new `Iwd`, optionally calls `scan_and_wait(10 s)`,
+then `status()` and `list_networks()`. During that `set_busy(true)` shows a
+spinner and disables buttons. Errors go to the error label (`set_error`).
 
-### Dialog pro heslo
+### Passphrase dialog
 
-`show_password_dialog` vytvoří `gtk::Dialog::new()` (ne
-`Dialog::with_buttons` — v gtk-rs 0.19 je neimplementované), přidá tlačítka
-`add_button`, vstup s `visibility(false)`, error label a validuje aspoň
-8 znaků před zavoláním `connect_now`. Po úspěchu se dialog zavře a reload.
-Pro otevřenou síť se `connect_now` volá rovnou s `None`.
+`show_password_dialog` creates `gtk::Dialog::new()` (not
+`Dialog::with_buttons` — that's unimplemented in gtk-rs 0.19), adds buttons
+with `add_button`, an entry with `visibility(false)`, an error label, and
+validates at least 8 characters before calling `connect_now`. On success the
+dialog closes and reloads. For an open network `connect_now` is called directly
+with `None`.
 
-### Animace
+### Animations
 
-`animations_enabled()` kontroluje `GTK_ANIMATION` (0/false/off → vypnuto) a
-`gtk::Settings::default().is_gtk_enable_animations()`. Když jsou vypnuté, okno
-dostane CSS třídu `no-anim` a spinner se nezobrazuje.
+`animations_enabled()` checks `GTK_ANIMATION` (0/false/off → disabled) and
+`gtk::Settings::default().is_gtk_enable_animations()`. When disabled, the
+window gets the `no-anim` CSS class and the spinner is not shown.
 
-### Ladění UI
+### UI debugging
 
 ```bash
 GDK_BACKEND=x11 target/release/iwd-gui
 ```
 
-CSS chyby se vypisují na stderr (`chyba CSS: ...`) — při startu zkontroluj,
-že log je prázdný. Rychlý test, že okno naběhne a nespadne:
+CSS errors are printed to stderr (`CSS error: ...`) — check that the log is
+empty on startup. Quick test that the window opens and doesn't crash:
 
 ```bash
 GDK_BACKEND=x11 timeout 3 target/release/iwd-gui; echo "exit=$?"   # 124 = OK
 ```
 
-## Co nedělat při testování na vývojovém stroji
+## What not to do when testing on the development machine
 
-- Nespouštět `iwd-applet --toggle`, `iwctl station ... disconnect/connect`
-  ani `forget` proti reálnému HW — odpojí to stroj a `--toggle` navíc mění
-  jméno rozhraní.
-- Neměnit `/etc/iwd/main.conf`, `/etc/systemd/network/*` ani DHCP nastavení.
-  Síť na tomto stroji je funkční přes `systemd-networkd`.
-- Read-only jsou: `iwd-applet --genmon`, `--json`, `iwctl device list`,
+- Don't run `iwd-applet --toggle`, `iwctl station ... disconnect/connect`, or
+  `forget` against real hardware — it disconnects the machine and `--toggle`
+  also changes the interface name.
+- Don't change `/etc/iwd/main.conf`, `/etc/systemd/network/*`, or DHCP
+  settings. Networking on this machine works through `systemd-networkd`.
+- Read-only: `iwd-applet --genmon`, `--json`, `iwctl device list`,
   `iwctl station <dev> show`, `iwctl station <dev> get-networks rssi-dbms`,
   `cargo test`, `cargo audit`, `cargo deny check`.
 
-Pro testování connect/forget bez HW existuje `iwd` testovací režim s
-`mac80211_hwsim` (virtuální rádia), ale vyžaduje root a nehodí se na
-produkční stroj, kde iwd spravuje skutečný adaptér.
+For testing connect/forget without hardware, iwd supports a test mode with
+`mac80211_hwsim` (virtual radios), but it requires root and is not suitable for
+a production machine where iwd manages a real adapter.

@@ -1,28 +1,30 @@
 # iwd-xfce
 
-Wi-Fi applet pro XFCE panel a malá GTK3 aplikace pro správu připojení přes
-[iwd](https://iwd.wiki.kernel.org/) (iNet Wireless Daemon) na Arch Linuxu.
-Všechno je v Rustu, edice 2024.
+Wi-Fi applet for the XFCE panel and a small GTK3 app for managing connections
+through [iwd](https://iwd.wiki.kernel.org/) (iNet Wireless Daemon) on Arch
+Linux. Everything is written in Rust, edition 2024.
 
-Workspace obsahuje tři crates:
+![iwd-gui screenshot](docs/assets/screenshot.png)
 
-| Crate | Co to je |
-|-------|----------|
-| `iwd-core` | Knihovna: D-Bus backend přes `zbus` (primární) a `iwctl` fallback. Synchronní API. |
-| `iwd-applet` | CLI pro `xfce4-genmon-plugin` (`--genmon` výchozí, `--json`, `--toggle`). |
-| `iwd-gui` | GTK3 okno 400×520 s tmavým tématem, seznamem sítí, skenem, připojením a zapomenutím sítě. |
+The workspace has three crates:
 
-Applet je bezstavový: při každém zavolání načte stav z iwd, vypíše XML a skončí.
-Genmon ho volá periodicky (výchozí interval 5 s), takže neběží žádný démon.
+| Crate | What it is |
+|-------|------------|
+| `iwd-core` | Library: D-Bus backend via `zbus` (primary) and an `iwctl` fallback. Synchronous API. |
+| `iwd-applet` | CLI for `xfce4-genmon-plugin` (`--genmon` default, `--json`, `--toggle`). |
+| `iwd-gui` | GTK3 window 400×520 with a dark theme, network list, scan, connect, and forget. |
 
-## Požadavky
+The applet is stateless: each invocation reads the state from iwd, prints XML,
+and exits. Genmon calls it periodically (default 5 s), so no daemon is running.
 
-- Arch Linux s `iwd` (testováno s 3.12) a XFCE (X11)
+## Requirements
+
+- Arch Linux with `iwd` (tested with 3.12) and XFCE (X11)
 - `xfce4-genmon-plugin` (4.3.0)
-- Pro build: `rustc`/`cargo` 1.100+, `pkgconf`, `gtk3`
-- Uživatel musí být ve skupině `wheel` nebo `network` — D-Bus policy v
-  `/usr/share/dbus-1/system.d/iwd-dbus.conf` pustí k `net.connman.iwd` jen
-  `root` a tyhle dvě skupiny. Ověř `id`.
+- Build dependencies: `rustc`/`cargo` 1.100+, `pkgconf`, `gtk3`
+- The user must be in the `wheel` or `network` group — the D-Bus policy in
+  `/usr/share/dbus-1/system.d/iwd-dbus.conf` only allows `root` and those two
+  groups to talk to `net.connman.iwd`. Check with `id`.
 
 ```bash
 sudo pacman -S --needed iwd xfce4-genmon-plugin gtk3 pkgconf
@@ -33,10 +35,10 @@ Build:
 
 ```bash
 cargo build --release
-# binárky: target/release/iwd-applet a target/release/iwd-gui
+# binaries: target/release/iwd-applet and target/release/iwd-gui
 ```
 
-Pro testy a audit:
+Tests and audit:
 
 ```bash
 cargo test --workspace
@@ -45,61 +47,70 @@ cargo audit
 cargo deny check
 ```
 
-`cargo-audit` a `cargo-deny` jsou v Arch repu (`sudo pacman -S --needed
-cargo-audit cargo-deny`). Konfigurace pro `cargo deny` je v `deny.toml`.
+`cargo-audit` and `cargo-deny` are in the Arch repos (`sudo pacman -S --needed
+cargo-audit cargo-deny`). The `cargo deny` configuration is in `deny.toml`.
 
-## Instalace appletu do XFCE panelu
+## Installing the applet in the XFCE panel
 
-1. Binárky dej někam do `PATH` (např. `~/.local/bin` nebo `/usr/local/bin`).
-   `<iconclick>` v XML volá `iwd-gui` podle `PATH` panelu, takže tam musí být obě.
-2. Pravé tlačítko na panel → **Panel** → **Přidat nové položky…** →
-   **Generic Monitor (Genmon)**.
-3. V nastavení položky (pravé tlačítko → **Vlastnosti**):
-   - **Příkaz**: `iwd-applet --genmon` (nebo jen `iwd-applet`)
-   - **Perioda**: `5` s
-   - **Popisek**: nechat prázdné (applet zobrazuje jen ikonu)
-   - **Run in terminal**: vypnuto
-4. Kliknutí na applet spustí `iwd-gui`.
+1. Put the binaries somewhere in the panel's `PATH` (e.g. `/usr/local/bin`).
+   The `<iconclick>` tag in the XML runs `iwd-gui` from the panel's `PATH`, so
+   both binaries must be there. On this machine the panel's `PATH` does not
+   include `~/.local/bin`, but it does include `/usr/local/bin`:
+   ```bash
+   sudo install -m755 target/release/iwd-applet target/release/iwd-gui /usr/local/bin/
+   ```
+2. Right-click the panel → **Panel** → **Add New Items…** → **Generic Monitor
+   (Genmon)**.
+3. Open the item's properties (right-click → **Properties**):
+   - **Command**: `iwd-applet --genmon` (or just `iwd-applet`)
+   - **Period**: `5` s
+   - **Label**: leave empty
+   - **Run in terminal**: off
+4. Clicking the icon launches `iwd-gui`.
 
-Applet vypisuje jen `<icon>`, `<iconclick>` a `<tool>` — v panelu je vidět
-samotná ikona Wi-Fi bez textu. Ikony jsou symbolické z tématu
-(`network-wireless-signal-*-symbolic`), tooltip je XML-escapovaný. Pro rychlou
-kontrolu bez panelu:
+The applet prints only `<icon>`, `<iconclick>`, and `<tool>` — the panel shows
+just the Wi-Fi icon with no text. The icon is symbolic from the theme
+(`network-wireless-signal-*-symbolic`) and changes with signal strength:
+≥75 % excellent, ≥50 % good, ≥25 % ok, otherwise weak; connecting and
+disconnected states have their own icons. The tooltip shows SSID, IP address,
+signal percentage and dBm, security, device, and state. Both tooltip text and
+error messages are XML-escaped. Quick check without the panel:
 
 ```bash
-iwd-applet --genmon | xmllint --noout -    # nebo jen vizuálně
+iwd-applet --genmon | xmllint --noout -    # or just look at it
 iwd-applet --json | python3 -m json.tool
 ```
 
-`--toggle` přepne rádio Wi-Fi (zapnuto/vypnuto). Pozor: vypnutí rádia odpojí
-aktuální spojení a adaptér může po zapnutí dostat jiné jméno rozhraní
-(`wlan0` → `wlan2`). Nedávej ho na klik appletu, pokud to nechceš záměrně.
+`--toggle` turns the Wi-Fi radio on or off. Note: turning the radio off
+disconnects the current network and the adapter may get a different interface
+name after powering back on (`wlan0` → `wlan2`). Don't bind it to a panel click
+unless you want that.
 
 ## GUI
 
-`iwd-gui` otevře okno se stavem připojení, aktuální sítí, seznamem okolních
-sítí (seřazený podle signálu), tlačítky **Skenovat**, **Odpojit**, **Zapnout
-Wi-Fi** a u známých sítí **Zapomenout**. Při připojení k zabezpečené síti se
-zeptá na heslo (validace aspoň 8 znaků); otevřené sítě se připojí rovnou.
-Síťové operace běží ve vlákně mimo GTK main loop, během operace je spinner a
-tlačítka jsou neaktivní.
+`iwd-gui` opens a window with the connection status, current network, nearby
+networks sorted by signal, and buttons **Scan**, **Disconnect**, **Turn Wi-Fi
+on**, plus **Forget** for known networks. Connecting to a secured network asks
+for a passphrase (validated to at least 8 characters); open networks connect
+directly. Network operations run on a worker thread outside the GTK main loop;
+while busy, a spinner is shown and buttons are disabled.
 
-Animace (fade-in řádků a pulzující tečka) se vypnou, když je nastavené
-`GTK_ANIMATION=0` nebo v GTK vypnuté animace (`gtk-enable-animations=false`).
+Animations (row fade-in and pulsing dot) are turned off when `GTK_ANIMATION=0`
+or when animations are disabled in GTK (`gtk-enable-animations=false`).
 
-## Konfigurace iwd a DHCP
+## iwd and DHCP configuration
 
-Tenhle projekt žádný systémový konfigurační soubor nemění. Na tomto stroji
-běží `iwd` jako správce Wi-Fi a IP adresy přiděluje `systemd-networkd`
-(`/etc/systemd/network/20-wlan.network`, `DHCP=yes`), `iwd` má
-`EnableNetworkConfiguration` vypnuté (výchozí hodnota).
+This project does not modify any system configuration. On the development
+machine `iwd` manages Wi-Fi and IP addresses are assigned by
+`systemd-networkd` (`/etc/systemd/network/20-wlan.network`, `DHCP=yes`); `iwd`
+has `EnableNetworkConfiguration` off (the default).
 
-Možné varianty (vyber jednu, nemíchej je):
+Two options (pick one, don't mix them):
 
-- **DHCP přes `systemd-networkd`** (aktuální stav): `iwd` jen spojí linku,
-  `20-wlan.network` s `DHCP=yes` přidělí adresu. V `/etc/iwd/main.conf` nic
-  dalšího není potřeba.
-- **DHCP přímo v `iwd`**:
+- **DHCP via `systemd-networkd`** (current setup): `iwd` only connects the
+  link, `20-wlan.network` with `DHCP=yes` assigns the address. Nothing else is
+  needed in `/etc/iwd/main.conf`.
+- **DHCP directly in `iwd`**:
 
   ```ini
   # /etc/iwd/main.conf
@@ -110,11 +121,11 @@ Možné varianty (vyber jednu, nemíchej je):
   NameResolvingService=systemd
   ```
 
-  Pak by stejné rozhraní nemělo být spravované ještě `systemd-networkd` ani
-  `dhcpcd`. Po změně `sudo systemctl restart iwd`.
+  In that case the same interface must not be managed by `systemd-networkd` or
+  `dhcpcd`. After changing the config: `sudo systemctl restart iwd`.
 
-Zároveň nesmí běžet `NetworkManager` ani `wpa_supplicant` (přetahují se s iwd
-o rozhraní). Kontrola:
+`NetworkManager` and `wpa_supplicant` must not be running at the same time
+(they fight with iwd over the interface). Check:
 
 ```bash
 systemctl is-active iwd systemd-networkd NetworkManager wpa_supplicant dhcpcd
@@ -122,81 +133,86 @@ iwctl device list
 iwctl station wlan2 show
 ```
 
-## Jak to funguje
+## How it works
 
-- **`iwd-core`** se nejdřív zkusí připojit přes D-Bus (`zbus`) na system bus:
-  najde `Station` v `GetManagedObjects` na `/` (objekt `net.connman.iwd`),
-  stav čte z properties `Station`, seznam sítí z `GetOrderedNetworks`
-  (RSSI v setinách dBm). Pro zadání hesla si zaregistruje vlastní agenta
-  `net.connman.iwd.Agent` na `/org/iwd_xfce/Agent`, takže není potřeba
-  parsovat výstup `iwctl`. IPv4 adresu `Station` properties nemají, čte se
-  přes `libc::getifaddrs` podle názvu rozhraní.
-- Když D-Bus nejde (např. chybí oprávnění nebo iwd neběží), `iwd-core` spadne
-  na `iwctl` CLI. Parser počítá s ANSI kódy, UTF-8, mezerami v SSID, dlouhými
-  názvy a skrytými sítěmi; používá `get-networks rssi-dbms`. Při připojování
-  volá `iwctl --dont-ask --passphrase ...`, aby se nezeptal na stdin.
-- Jméno rozhraní se nikde nehardcoduje — zjišťuje se při každém spuštění.
+- **`iwd-core`** first tries D-Bus (`zbus`) on the system bus: it finds the
+  `Station` via `GetManagedObjects` at `/` (object `net.connman.iwd`), reads
+  state from `Station` properties and the network list from
+  `GetOrderedNetworks` (RSSI in hundredths of dBm). For passphrases it
+  registers its own `net.connman.iwd.Agent` at `/org/iwd_xfce/Agent`, so there
+  is no need to parse `iwctl` output. IPv4 isn't exposed as a `Station`
+  property, so it is read via `libc::getifaddrs` by interface name.
+- If D-Bus is unavailable (e.g. missing permissions or iwd not running),
+  `iwd-core` falls back to the `iwctl` CLI. The parser handles ANSI codes,
+  UTF-8, spaces in SSIDs, long names, and hidden networks; it uses
+  `get-networks rssi-dbms`. When connecting it calls
+  `iwctl --dont-ask --passphrase ...` so it never prompts on stdin.
+- The interface name is never hardcoded — it is discovered on every run.
 
-## Výkon (měřeno 2026-12-23 na tomto stroji)
+## Performance (measured 2026-12-23 on the development machine)
 
-| | Cíl | Naměřeno |
+| | Target | Measured |
 |---|---|---|
-| `iwd-applet --genmon` čas | < 50 ms | ~4–5 ms (5 spuštění za sebou, včetně D-Bus dotazu) |
-| `iwd-applet` RSS | < 5 MB | ~3,0 MB (max RSS procesu přes `wait4`) |
-| `iwd-gui` RSS | < 35 MB | 48 MB VmRSS; PSS 12,7 MB, privátní anonymní paměť 8,4 MB |
-| `iwd-gui` velikost okna | 400×520 | 400×520 |
+| `iwd-applet --genmon` time | < 50 ms | ~4–5 ms (5 runs, including the D-Bus call) |
+| `iwd-applet` RSS | < 5 MB | ~3.0 MB (max RSS via `wait4`) |
+| `iwd-gui` RSS | < 35 MB | 48 MB VmRSS; PSS 12.7 MB, private anonymous 8.4 MB |
+| `iwd-gui` window size | 400×520 | 400×520 |
 
-U GUI je VmRSS vysoké hlavně kvůli sdíleným knihovnám GTK3 (`RssFile` ~39 MB,
-`Pss` ~4 MB). Privátní paměť aplikace je 8,4 MB. Čísla appletu jsou z
-release buildu (`opt-level = "z"`, `lto = "fat"`, `strip = true`).
+The GUI's VmRSS is high mainly because of shared GTK3 libraries (`RssFile`
+~39 MB, `Pss` ~4 MB). The app's private memory is 8.4 MB. Applet numbers are
+from the release build (`opt-level = "z"`, `lto = "fat"`, `strip = true`).
 
 ## Security
 
-- **`cargo audit`** (2026-12-23): 0 zranitelností, 116 crate v `Cargo.lock`,
-  advisory DB 1689 záznamů.
-- **`cargo deny check`** (advisories, bans, licenses, sources): vše `ok`.
-  Povolené licence: MIT, Apache-2.0, Apache-2.0 WITH LLVM-exception,
-  Unicode-3.0. Duplicity `windows-sys`/`windows-link` jsou jen warning —
-  jsou to Windows-only závislosti `zbus`/`rustix`, na Linuxu se nelinkují.
-- **`cargo deny check`** hlídá i `deny.toml` (wildcard závislosti zakázané,
-  neznámé registry/git zakázané). `Cargo.lock` je v gitu, takže build je
-  reprodukovatelný; Dependabot (`.github/dependabot.yml`) hlásí nové verze
-  jednou týdně.
-- **Hesla**: passphrase se nepředává přes příkazovou řádku D-Bus backendu
-  (jde přes D-Bus agenta); u `iwctl` fallbacku je vidět v `argv` po dobu
-  běhu procesu, ale `iwctl` jinou neinteraktivní cestu nemá. Nikde se
-  neukládá ani neloguje.
-- **Oprávnění**: aplikace neběží jako root a nepoužívá `pkexec`/`sudo`.
-  Spoléhá na D-Bus policy iwd (skupiny `wheel`/`network`).
-- **Vstupy**: SSID a heslo z GUI jdou do D-Bus/`Command::arg`, ne do shellu.
-  XML výstup appletu escapuje `& < >` a zahazuje kontrolní znaky mimo
-  `\t \n \r`, takže SSID typu `Kav&rna <5G>` nerozbije genmon.
-- **Unsafe**: jediné `unsafe` je volání `libc::getifaddrs`/`freeifaddrs` v
-  `iwd-core::ipv4_for` (ověření null pointerů a korektní uvolnění).
-- Advisory/audit postup a řešení nálezů je v
+- **`cargo audit`** (2026-12-23): 0 vulnerabilities, 116 crates in
+  `Cargo.lock`, advisory DB 1689 entries.
+- **`cargo deny check`** (advisories, bans, licenses, sources): all `ok`.
+  Allowed licenses: MIT, Apache-2.0, Apache-2.0 WITH LLVM-exception,
+  Unicode-3.0. The duplicate `windows-sys`/`windows-link` versions are only
+  warnings — they are Windows-only dependencies of `zbus`/`rustix` and are
+  not linked on Linux.
+- `cargo deny check` also enforces `deny.toml` (wildcard dependencies denied,
+  unknown registries/git denied). `Cargo.lock` is tracked, so builds are
+  reproducible; Dependabot (`.github/dependabot.yml`) reports new versions
+  weekly.
+- **Passphrases**: the D-Bus backend never puts the passphrase on a command
+  line (it goes through the D-Bus agent); with the `iwctl` fallback it is
+  visible in `argv` for the lifetime of the process, but `iwctl` has no other
+  non-interactive way. It is never stored or logged by this project.
+- **Permissions**: the app does not run as root and does not use
+  `pkexec`/`sudo`. It relies on the iwd D-Bus policy (`wheel`/`network`
+  groups).
+- **Input**: SSID and passphrase from the GUI go to D-Bus/`Command::arg`, not
+  through a shell. The applet XML escapes `&`, `<`, `>` and drops control
+  characters outside `\t \n \r`, so an SSID like `Kav&rna <5G>` doesn't break
+  genmon.
+- **Unsafe**: the only `unsafe` is the `libc::getifaddrs`/`freeifaddrs` call
+  in `iwd-core::ipv4_for` (null checks and proper deallocation).
+- Advisory/audit workflow and findings are in
   [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md).
 
-## Dokumentace
+## Documentation
 
-- [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) — skutečné problémy z
-  vývoje a provozu: NetworkManager vs iwd, chybějící IP, scan časování,
-  parsování `iwctl`, GTK vlákna, genmon XML, CSS v GTK3, cargo audit.
-- [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) — architektura, build, testy,
-  kde co přidat.
+- [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) — real issues from
+  development and operation: NetworkManager vs iwd, missing IP, scan timing,
+  parsing `iwctl`, GTK threads, genmon XML/clicks, CSS in GTK3, cargo audit.
+- [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) — architecture, build, tests,
+  where to add things.
 
-## Omezení a co nebylo testováno
+## Limitations and untested paths
 
-- Připojení s heslem přes D-Bus agenta a `forget` nebyly vyzkoušené proti
-  reálné síti (na vývojovém stroji by to odpojilo uživatele).
-- `--toggle` byl omylem jednou spuštěn při vývoji: vypnul rádio a adaptér se
-  přejmenoval z `wlan0` na `wlan2`. Kód se na jméno rozhraní neváže, ale
-  chování rádia je potřeba brát jako záměrné.
-- GUI je dělané pro X11 (žádný Wayland). Na Waylandu by mělo fungovat přes
-  XWayland, ale netestováno.
-- Wi-Fi standardy nad rámec WPA2/WPA3/open (802.1x enterprise, OWE, WEP) jsou
-  v UI jen zobrazené podle typu z iwd; enterprise přihlášení není
-  implementované.
+- Connecting with a passphrase through the D-Bus agent and `forget` have not
+  been tested against a real network (it would disconnect the development
+  machine).
+- `--toggle` was run once by mistake during development: it turned the radio
+  off and the adapter was renamed from `wlan0` to `wlan2`. The code does not
+  bind to interface names, but treat the radio behavior as intentional.
+- The GUI targets X11 (no Wayland). It should work on Wayland through XWayland,
+  but that is untested.
+- Wi-Fi standards beyond WPA2/WPA3/open (802.1x enterprise, OWE, WEP) are only
+  displayed as labels from the iwd network type; enterprise login is not
+  implemented.
 
-## Licence
+## License
 
-MIT — viz [`LICENSE`](LICENSE).
+MIT — see [`LICENSE`](LICENSE).

@@ -5,8 +5,8 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{
     Align, Box as GtkBox, Button, Dialog, Entry, IconSize, Image, InputPurpose, Label, ListBox,
-    ListBoxRow, Orientation, PolicyType, ResponseType, ScrolledWindow, SelectionMode,
-    ShadowType, Spinner, Window, WindowType,
+    ListBoxRow, Orientation, PolicyType, ResponseType, ScrolledWindow, SelectionMode, ShadowType,
+    Spinner, Window, WindowType,
 };
 use iwd_core::{Iwd, Network, Status};
 
@@ -233,8 +233,7 @@ impl Ui {
 
     fn set_busy(&self, busy: bool) {
         self.busy.set(busy);
-        self.scan_btn
-            .set_sensitive(!busy && self.powered.get());
+        self.scan_btn.set_sensitive(!busy && self.powered.get());
         self.disconnect_btn
             .set_sensitive(!busy && self.connected.get());
         self.power_btn.set_sensitive(!busy);
@@ -258,19 +257,19 @@ impl Ui {
                     .ssid
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
-                    .unwrap_or("(skrytá síť)");
+                    .unwrap_or("(hidden network)");
                 let mut parts: Vec<String> = Vec::new();
                 if let Some(ip) = &status.ipv4 {
                     parts.push(format!("IP {ip}"));
                 } else {
-                    parts.push("čekám na IP adresu".to_string());
+                    parts.push("waiting for IP address".to_string());
                 }
                 if let Some(pct) = status.signal {
                     let rssi = status
                         .rssi
                         .map(|r| format!(" ({r} dBm)"))
                         .unwrap_or_default();
-                    parts.push(format!("signál {pct} %{rssi}"));
+                    parts.push(format!("signal {pct} %{rssi}"));
                 }
                 if let Some(sec) = &status.security {
                     parts.push(sec.clone());
@@ -286,31 +285,32 @@ impl Ui {
                     .ssid
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
-                    .map(|s| format!("Připojuji k {s}…"))
-                    .unwrap_or_else(|| "Připojuji…".to_string());
+                    .map(|s| format!("Connecting to {s}…"))
+                    .unwrap_or_else(|| "Connecting…".to_string());
                 (
                     "network-wireless-acquiring-symbolic",
                     ssid,
-                    "Navazuji spojení".to_string(),
+                    "Establishing connection".to_string(),
                 )
             }
             _ if !status.powered => (
                 "network-wireless-disconnected-symbolic",
-                "Wi-Fi vypnuto".to_string(),
-                "Rádio je vypnuté".to_string(),
+                "Wi-Fi off".to_string(),
+                "Radio is turned off".to_string(),
             ),
             _ => (
                 "network-wireless-disconnected-symbolic",
-                "Odpojeno".to_string(),
+                "Disconnected".to_string(),
                 if status.device.is_empty() {
-                    "Vyberte síť ze seznamu".to_string()
+                    "Select a network from the list".to_string()
                 } else {
-                    format!("Zařízení {} · vyberte síť", status.device)
+                    format!("Device {} · select a network", status.device)
                 },
             ),
         };
 
-        self.signal_image.set_from_icon_name(Some(icon), IconSize::LargeToolbar);
+        self.signal_image
+            .set_from_icon_name(Some(icon), IconSize::LargeToolbar);
         self.title.set_text(&title);
         self.subtitle.set_text(&subtitle);
         self.dot.set_visible(active);
@@ -329,9 +329,9 @@ impl Ui {
         }
         if nets.is_empty() {
             self.empty_label.set_text(if self.powered.get() {
-                "Žádné sítě. Klikněte na Skenovat."
+                "No networks. Click Scan."
             } else {
-                "Wi-Fi je vypnuté."
+                "Wi-Fi is turned off."
             });
             self.empty_label.set_visible(true);
             return;
@@ -363,8 +363,11 @@ impl Ui {
         }
         self.set_error(None);
         self.set_busy(true);
-        self.subtitle
-            .set_text(if scan { "Skenuji okolní sítě…" } else { "Načítám…" });
+        self.subtitle.set_text(if scan {
+            "Scanning nearby networks…"
+        } else {
+            "Loading…"
+        });
         let ui = self.clone();
         spawn_bg(
             move || -> Result<(Status, Vec<Network>, Option<String>), String> {
@@ -397,7 +400,7 @@ impl Ui {
                     Err(e) => {
                         ui.set_error(Some(&e));
                         ui.title.set_text("Wi-Fi");
-                        ui.subtitle.set_text("Chyba připojení k iwd");
+                        ui.subtitle.set_text("Failed to connect to iwd");
                     }
                 }
             },
@@ -415,7 +418,7 @@ impl Ui {
             Err(e) => {
                 self.set_error(Some(&e));
                 self.title.set_text("Wi-Fi");
-                self.subtitle.set_text("Operace selhala");
+                self.subtitle.set_text("Operation failed");
             }
         }
     }
@@ -460,17 +463,17 @@ impl Ui {
 
     fn show_password_dialog(&self, net: &Network) {
         let display_name = if net.ssid.trim().is_empty() {
-            "skrytá síť"
+            "hidden network"
         } else {
             &net.ssid
         };
         let dialog = Dialog::new();
-        dialog.set_title(&format!("Připojení k {display_name}"));
+        dialog.set_title(&format!("Connect to {display_name}"));
         dialog.set_transient_for(Some(&self.window));
         dialog.set_modal(true);
         dialog.set_default_size(350, -1);
-        dialog.add_button("Zrušit", ResponseType::Cancel);
-        let accept = dialog.add_button("Připojit", ResponseType::Accept);
+        dialog.add_button("Cancel", ResponseType::Cancel);
+        let accept = dialog.add_button("Connect", ResponseType::Accept);
         accept.style_context().add_class("suggested-action");
 
         let content = dialog.content_area();
@@ -478,7 +481,7 @@ impl Ui {
         content.set_border_width(16);
 
         let info = Label::new(Some(&format!(
-            "Zadejte heslo pro síť {display_name} ({}).",
+            "Enter the passphrase for {display_name} ({}).",
             net.security
         )));
         info.set_xalign(0.0);
@@ -487,7 +490,7 @@ impl Ui {
         info.style_context().add_class("dialog-info");
 
         let entry = Entry::new();
-        entry.set_placeholder_text(Some("Heslo"));
+        entry.set_placeholder_text(Some("Passphrase"));
         entry.set_visibility(false);
         entry.set_input_purpose(InputPurpose::Password);
         entry.set_activates_default(true);
@@ -514,7 +517,7 @@ impl Ui {
             if resp == ResponseType::Accept {
                 let text = entry.text().to_string();
                 if text.chars().count() < 8 {
-                    err.set_text("Heslo musí mít alespoň 8 znaků.");
+                    err.set_text("Passphrase must be at least 8 characters.");
                     err.set_visible(true);
                     return;
                 }
@@ -527,7 +530,7 @@ impl Ui {
     }
 
     fn connect_now(&self, ssid: String, passphrase: Option<String>) {
-        let busy_text = format!("Připojuji k {ssid}…");
+        let busy_text = format!("Connecting to {ssid}…");
         self.run_and_reload(&busy_text, move |iwd| {
             iwd.connect(&ssid, passphrase.as_deref())
                 .map_err(|e| e.to_string())
@@ -535,13 +538,13 @@ impl Ui {
     }
 
     fn disconnect_now(&self) {
-        self.run_and_reload("Odpojuji…", |iwd| {
+        self.run_and_reload("Disconnecting…", |iwd| {
             iwd.disconnect().map_err(|e| e.to_string())
         });
     }
 
     fn power_on(&self) {
-        self.run_and_reload("Zapínám Wi-Fi…", |iwd| {
+        self.run_and_reload("Turning Wi-Fi on…", |iwd| {
             iwd.set_powered(true).map_err(|e| e.to_string())
         });
     }
@@ -551,23 +554,23 @@ impl Ui {
             return;
         }
         let label = if ssid.trim().is_empty() {
-            "skrytá síť".to_string()
+            "hidden network".to_string()
         } else {
             ssid.clone()
         };
         let dialog = Dialog::new();
-        dialog.set_title("Zapomenout síť");
+        dialog.set_title("Forget network");
         dialog.set_transient_for(Some(&self.window));
         dialog.set_modal(true);
         dialog.set_default_size(340, -1);
-        dialog.add_button("Zrušit", ResponseType::Cancel);
-        let accept = dialog.add_button("Zapomenout", ResponseType::Accept);
+        dialog.add_button("Cancel", ResponseType::Cancel);
+        let accept = dialog.add_button("Forget", ResponseType::Accept);
         accept.style_context().add_class("destructive-action");
         let content = dialog.content_area();
         content.set_spacing(12);
         content.set_border_width(16);
         let msg = Label::new(Some(&format!(
-            "Zapomenout síť {label}? Uložené heslo bude smazáno."
+            "Forget network {label}? The saved passphrase will be deleted."
         )));
         msg.set_xalign(0.0);
         msg.set_line_wrap(true);
@@ -581,7 +584,7 @@ impl Ui {
             dlg.close();
             if resp == ResponseType::Accept {
                 let ssid = ssid.clone();
-                ui.run_and_reload("Mažu uloženou síť…", move |iwd| {
+                ui.run_and_reload("Forgetting saved network…", move |iwd| {
                     iwd.forget(&ssid).map_err(|e| e.to_string())
                 });
             }
@@ -606,7 +609,7 @@ fn build_row(ui: &Ui, net: &Network) -> ListBoxRow {
     let text_box = GtkBox::new(Orientation::Vertical, 2);
     text_box.set_hexpand(true);
     let display_name = if net.hidden {
-        "Skrytá síť".to_string()
+        "Hidden network".to_string()
     } else {
         net.ssid.clone()
     };
@@ -636,12 +639,12 @@ fn build_row(ui: &Ui, net: &Network) -> ListBoxRow {
     hbox.pack_start(&text_box, true, true, 0);
 
     if net.connected {
-        let label = Label::new(Some("Připojeno"));
+        let label = Label::new(Some("Connected"));
         label.style_context().add_class("connected-label");
         hbox.pack_end(&label, false, false, 0);
     } else {
         if net.known {
-            let forget = Button::with_label("Zapomenout");
+            let forget = Button::with_label("Forget");
             forget.style_context().add_class("btn");
             forget.style_context().add_class("danger");
             let ui2 = ui.clone();
@@ -650,7 +653,7 @@ fn build_row(ui: &Ui, net: &Network) -> ListBoxRow {
             hbox.pack_end(&forget, false, false, 0);
         }
         if !net.hidden {
-            let connect = Button::with_label("Připojit");
+            let connect = Button::with_label("Connect");
             connect.style_context().add_class("btn");
             connect.style_context().add_class("primary");
             let ui2 = ui.clone();
@@ -677,14 +680,14 @@ fn animations_enabled() -> bool {
 
 fn main() {
     if let Err(e) = gtk::init() {
-        eprintln!("nelze inicializovat GTK3: {e}");
+        eprintln!("cannot initialize GTK3: {e}");
         std::process::exit(1);
     }
 
     let anim = animations_enabled();
     let provider = gtk::CssProvider::new();
     if let Err(e) = provider.load_from_data(CSS.as_bytes()) {
-        eprintln!("chyba CSS: {e}");
+        eprintln!("CSS error: {e}");
     }
     if let Some(screen) = gtk::gdk::Screen::default() {
         gtk::StyleContext::add_provider_for_screen(
@@ -728,7 +731,7 @@ fn main() {
     title.set_ellipsize(gtk::pango::EllipsizeMode::End);
     title.set_max_width_chars(24);
     title.style_context().add_class("title");
-    let subtitle = Label::new(Some("Načítám…"));
+    let subtitle = Label::new(Some("Loading…"));
     subtitle.set_xalign(0.0);
     subtitle.set_ellipsize(gtk::pango::EllipsizeMode::End);
     subtitle.set_max_width_chars(34);
@@ -739,7 +742,7 @@ fn main() {
     let dot = Label::new(Some("●"));
     dot.set_valign(Align::Center);
     dot.style_context().add_class("pulse-dot");
-    dot.set_tooltip_text(Some("Připojeno"));
+    dot.set_tooltip_text(Some("Connected"));
 
     let spinner = Spinner::new();
     spinner.set_valign(Align::Center);
@@ -752,12 +755,12 @@ fn main() {
     top.pack_start(&spinner, false, false, 0);
 
     let actions = GtkBox::new(Orientation::Horizontal, 8);
-    let scan_btn = Button::with_label("Skenovat");
+    let scan_btn = Button::with_label("Scan");
     scan_btn.style_context().add_class("btn");
     scan_btn.style_context().add_class("primary");
-    let disconnect_btn = Button::with_label("Odpojit");
+    let disconnect_btn = Button::with_label("Disconnect");
     disconnect_btn.style_context().add_class("btn");
-    let power_btn = Button::with_label("Zapnout Wi-Fi");
+    let power_btn = Button::with_label("Turn Wi-Fi on");
     power_btn.style_context().add_class("btn");
     power_btn.style_context().add_class("primary");
     actions.pack_start(&scan_btn, false, false, 0);
@@ -777,7 +780,7 @@ fn main() {
     error_label.style_context().add_class("error");
     root.pack_start(&error_label, false, false, 0);
 
-    let empty_label = Label::new(Some("Načítám…"));
+    let empty_label = Label::new(Some("Loading…"));
     empty_label.set_line_wrap(true);
     empty_label.set_justify(gtk::Justification::Center);
     empty_label.set_no_show_all(true);

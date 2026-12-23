@@ -16,7 +16,7 @@ fn main() -> ExitCode {
                 match serde_json::to_string_pretty(&status) {
                     Ok(json) => println!("{json}"),
                     Err(e) => {
-                        eprintln!("chyba serializace: {e}");
+                        eprintln!("serialization error: {e}");
                         return ExitCode::from(1);
                     }
                 }
@@ -30,15 +30,15 @@ fn main() -> ExitCode {
         },
         Some("--toggle") => match Iwd::new().and_then(|iwd| iwd.toggle_power()) {
             Ok(true) => {
-                println!("Wi-Fi zapnuto");
+                println!("Wi-Fi on");
                 ExitCode::SUCCESS
             }
             Ok(false) => {
-                println!("Wi-Fi vypnuto");
+                println!("Wi-Fi off");
                 ExitCode::SUCCESS
             }
             Err(e) => {
-                eprintln!("chyba: {e}");
+                eprintln!("error: {e}");
                 ExitCode::from(1)
             }
         },
@@ -46,14 +46,14 @@ fn main() -> ExitCode {
             println!(
                 "iwd-applet [--genmon|--json|--toggle]\n\
                  \n\
-                 --genmon   XML pro xfce4-genmon-plugin (výchozí)\n\
-                 --json     stav jako JSON\n\
-                 --toggle   zapne/vypne Wi-Fi radio"
+                 --genmon   XML for xfce4-genmon-plugin (default)\n\
+                 --json     state as JSON\n\
+                 --toggle   turn the Wi-Fi radio on/off"
             );
             ExitCode::SUCCESS
         }
         Some(other) => {
-            eprintln!("neznámý argument: {other} (zkuste --help)");
+            eprintln!("unknown argument: {other} (try --help)");
             ExitCode::from(2)
         }
     }
@@ -73,28 +73,28 @@ fn render_genmon(status: &Status) -> String {
         _ => "network-wireless-disconnected-symbolic",
     };
 
-    let mut tool = format!("Stav: {}", state_label(status));
+    let mut tool = format!("State: {}", state_label(status));
     if let Some(ssid) = &status.ssid
         && !ssid.trim().is_empty()
     {
         tool.push_str(&format!("\nSSID: {ssid}"));
     }
     if let Some(ip) = &status.ipv4 {
-        tool.push_str(&format!("\nIP adresa: {ip}"));
+        tool.push_str(&format!("\nIP address: {ip}"));
     }
     if let Some(pct) = status.signal {
         let rssi = status
             .rssi
             .map(|r| format!(" ({r} dBm)"))
             .unwrap_or_default();
-        tool.push_str(&format!("\nSignál: {pct} %{rssi}"));
+        tool.push_str(&format!("\nSignal: {pct} %{rssi}"));
     }
     if let Some(sec) = &status.security {
-        tool.push_str(&format!("\nZabezpečení: {sec}"));
+        tool.push_str(&format!("\nSecurity: {sec}"));
     }
-    tool.push_str(&format!("\nZařízení: {}", status.device));
+    tool.push_str(&format!("\nDevice: {}", status.device));
     if status.scanning {
-        tool.push_str("\nSkenování: probíhá");
+        tool.push_str("\nScanning: in progress");
     }
 
     format!(
@@ -106,7 +106,7 @@ fn render_genmon(status: &Status) -> String {
 }
 
 fn render_error(message: &str) -> String {
-    let tool = format!("Stav: chyba\n{message}");
+    let tool = format!("State: error\n{message}");
     format!(
         "<icon>network-wireless-disconnected-symbolic</icon>\n<iconclick>{}</iconclick>\n<tool>{}</tool>\n",
         CLICK,
@@ -116,15 +116,9 @@ fn render_error(message: &str) -> String {
 
 fn state_label(status: &Status) -> &str {
     if !status.powered {
-        "Wi-Fi vypnuto"
+        "Wi-Fi off"
     } else {
-        match status.state.as_str() {
-            "connected" => "připojeno",
-            "connecting" => "připojování",
-            "disconnecting" => "odpojování",
-            "disconnected" => "odpojeno",
-            other => other,
-        }
+        status.state.as_str()
     }
 }
 
@@ -159,10 +153,7 @@ mod tests {
 
     #[test]
     fn escapes_xml_entities_and_control_chars() {
-        assert_eq!(
-            escape_xml("A&B <C> \u{1}ok"),
-            "A&amp;B &lt;C&gt; ok"
-        );
+        assert_eq!(escape_xml("A&B <C> \u{1}ok"), "A&amp;B &lt;C&gt; ok");
     }
 
     #[test]
@@ -183,7 +174,7 @@ mod tests {
         assert!(!xml.contains("📶"));
         assert!(xml.contains("<icon>network-wireless-signal-excellent-symbolic</icon>"));
         assert!(xml.contains("<iconclick>iwd-gui</iconclick>"));
-        assert!(xml.contains("<tool>Stav: připojeno\nSSID: Kav&amp;rna &lt;5G&gt;"));
+        assert!(xml.contains("<tool>State: connected\nSSID: Kav&amp;rna &lt;5G&gt;"));
         assert!(!xml.contains("Kav&rna"));
     }
 
@@ -210,6 +201,9 @@ mod tests {
         assert_eq!(signal_icon(0), "network-wireless-signal-weak-symbolic");
         assert_eq!(signal_icon(25), "network-wireless-signal-ok-symbolic");
         assert_eq!(signal_icon(50), "network-wireless-signal-good-symbolic");
-        assert_eq!(signal_icon(75), "network-wireless-signal-excellent-symbolic");
+        assert_eq!(
+            signal_icon(75),
+            "network-wireless-signal-excellent-symbolic"
+        );
     }
 }

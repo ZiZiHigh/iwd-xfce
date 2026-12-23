@@ -128,13 +128,11 @@ fn find_station(objects: &ManagedObjects) -> Option<Station> {
 }
 
 async fn managed(conn: &Connection) -> Result<ManagedObjects> {
-    let proxy = zr(
-        ObjectManagerProxy::builder(conn)
-            .destination(IWD)
-            .path("/")
-            .build()
-            .await,
-    )?;
+    let proxy = zr(ObjectManagerProxy::builder(conn)
+        .destination(IWD)
+        .path("/")
+        .build()
+        .await)?;
     zr(proxy.get_managed_objects().await)
 }
 
@@ -300,8 +298,7 @@ pub fn connect(device: &str, ssid: &str, passphrase: Option<&str>) -> Result<()>
             found = Some((path.clone(), net_type, known));
             break;
         }
-        let (net_path, net_type, known) =
-            found.ok_or_else(|| Error::NotFound(ssid.clone()))?;
+        let (net_path, net_type, known) = found.ok_or_else(|| Error::NotFound(ssid.clone()))?;
 
         if !known && net_type != "open" && passphrase.is_none() {
             return Err(Error::PassphraseRequired(ssid.clone()));
@@ -313,7 +310,8 @@ pub fn connect(device: &str, ssid: &str, passphrase: Option<&str>) -> Result<()>
                 passphrase: passphrase.clone(),
             };
             zr(conn.object_server().at(AGENT_PATH, agent).await)?;
-            let obj_path = ObjectPath::try_from(AGENT_PATH).map_err(|e| Error::Iwd(e.to_string()))?;
+            let obj_path =
+                ObjectPath::try_from(AGENT_PATH).map_err(|e| Error::Iwd(e.to_string()))?;
             let mgr = proxy(&conn, IWD_PATH, "net.connman.iwd.AgentManager").await?;
             zr(mgr.call::<_, _, ()>("RegisterAgent", &(obj_path,)).await)?;
             agent_registered = true;
@@ -326,9 +324,7 @@ pub fn connect(device: &str, ssid: &str, passphrase: Option<&str>) -> Result<()>
             && let Ok(mgr) = proxy(&conn, IWD_PATH, "net.connman.iwd.AgentManager").await
             && let Ok(obj_path) = ObjectPath::try_from(AGENT_PATH)
         {
-            let _ = mgr
-                .call::<_, _, ()>("UnregisterAgent", &(obj_path,))
-                .await;
+            let _ = mgr.call::<_, _, ()>("UnregisterAgent", &(obj_path,)).await;
         }
         zr(result)?;
 
@@ -338,7 +334,7 @@ pub fn connect(device: &str, ssid: &str, passphrase: Option<&str>) -> Result<()>
             && (st.state == "disconnected" || st.state == "disconnecting")
         {
             return Err(Error::Iwd(format!(
-                "připojení k '{ssid}' se nezdařilo (zkontrolujte heslo)"
+                "connection to '{ssid}' failed (check the passphrase)"
             )));
         }
         Ok(())

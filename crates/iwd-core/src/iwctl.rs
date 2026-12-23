@@ -8,7 +8,7 @@ fn run(args: &[&str]) -> Result<String> {
         .args(args)
         .env("LC_ALL", "C")
         .output()
-        .map_err(|e| Error::Iwctl(format!("nelze spustit iwctl: {e}")))?;
+        .map_err(|e| Error::Iwctl(format!("cannot run iwctl: {e}")))?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     if !out.status.success() {
@@ -20,7 +20,7 @@ fn run(args: &[&str]) -> Result<String> {
             msg.push_str(stderr.trim());
         }
         if msg.is_empty() {
-            msg = format!("iwctl skončilo s {}", out.status);
+            msg = format!("iwctl exited with {}", out.status);
         }
         return Err(Error::Iwctl(msg));
     }
@@ -427,13 +427,16 @@ pub fn connect(device: &str, ssid: &str, passphrase: Option<&str>) -> Result<()>
     let out = cmd
         .env("LC_ALL", "C")
         .output()
-        .map_err(|e| Error::Iwctl(format!("nelze spustit iwctl: {e}")))?;
+        .map_err(|e| Error::Iwctl(format!("cannot run iwctl: {e}")))?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    if !out.status.success() || stdout.contains("Invalid network name") || stdout.contains("Failed") {
-        let msg = format!("{} {}", stdout.trim(), stderr.trim()).trim().to_string();
+    if !out.status.success() || stdout.contains("Invalid network name") || stdout.contains("Failed")
+    {
+        let msg = format!("{} {}", stdout.trim(), stderr.trim())
+            .trim()
+            .to_string();
         return Err(Error::Iwctl(if msg.is_empty() {
-            format!("iwctl skončilo s {}", out.status)
+            format!("iwctl exited with {}", out.status)
         } else {
             msg
         }));

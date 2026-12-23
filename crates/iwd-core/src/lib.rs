@@ -12,19 +12,19 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("iwd není dostupné ({0})")]
+    #[error("iwd is not available ({0})")]
     Unavailable(String),
-    #[error("žádné Wi-Fi zařízení v station módu nenalezeno")]
+    #[error("no Wi-Fi device in station mode found")]
     NoDevice,
-    #[error("síť '{0}' nebyla nalezena")]
+    #[error("network '{0}' not found")]
     NotFound(String),
-    #[error("síť '{0}' vyžaduje heslo")]
+    #[error("network '{0}' requires a passphrase")]
     PassphraseRequired(String),
     #[error("iwd: {0}")]
     Iwd(String),
     #[error("iwctl: {0}")]
     Iwctl(String),
-    #[error("vypršel časový limit čekání ({0:?})")]
+    #[error("timed out waiting ({0:?})")]
     Timeout(Duration),
 }
 
@@ -183,7 +183,7 @@ impl Iwd {
 
 fn is_scan_busy(msg: &str) -> bool {
     let m = msg.to_lowercase();
-    m.contains("zaneprázdněné") || m.contains("probíhá") || m.contains("busy") || m.contains("inprogress")
+    m.contains("busy") || m.contains("inprogress")
 }
 
 fn map_dbus(err: zbus::Error) -> Error {
@@ -192,16 +192,17 @@ fn map_dbus(err: zbus::Error) -> Error {
             let n = name.as_str();
             let msg = match n {
                 "net.connman.iwd.Failed" => {
-                    "iwd odmítlo operaci (zkontrolujte heslo nebo dostupnost sítě)".to_string()
+                    "iwd rejected the operation (check the passphrase or network availability)"
+                        .to_string()
                 }
-                "net.connman.iwd.Busy" => "iwd je zaneprázdněné (scan už běží)".to_string(),
-                "net.connman.iwd.InProgress" => "operace už probíhá".to_string(),
+                "net.connman.iwd.Busy" => "iwd is busy (a scan is already running)".to_string(),
+                "net.connman.iwd.InProgress" => "operation already in progress".to_string(),
                 "net.connman.iwd.NoAgent" => {
-                    "iwd nemá registrovaného agenta pro zadání hesla".to_string()
+                    "iwd has no registered agent for the passphrase".to_string()
                 }
-                "net.connman.iwd.NotFound" => "objekt v iwd nebyl nalezen".to_string(),
-                "net.connman.iwd.Aborted" => "operace byla přerušena".to_string(),
-                "net.connman.iwd.Timeout" => "vypršel časový limit iwd".to_string(),
+                "net.connman.iwd.NotFound" => "object not found in iwd".to_string(),
+                "net.connman.iwd.Aborted" => "operation was aborted".to_string(),
+                "net.connman.iwd.Timeout" => "iwd timed out".to_string(),
                 _ => match detail {
                     Some(d) if !d.is_empty() => format!("{d} ({n})"),
                     _ => n.to_string(),

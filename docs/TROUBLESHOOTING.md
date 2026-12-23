@@ -1,13 +1,13 @@
 # Troubleshooting
 
-Praktické poznámky z vývoje a provozu na Arch Linuxu s XFCE4. Většina příkazů je
-read-only; ty, co mění stav sítě, jsou označené.
+Practical notes from development and operation on Arch Linux with XFCE4. Most
+commands are read-only; those that change system state are marked.
 
 ## NetworkManager vs iwd
 
-Typický symptom: `iwctl station wlan0 connect ...` doběhne, ale spojení za chvíli
-spadne, nebo se sítě v `iwctl` chovají podivně. Na stroji běží dva správci
-najednou (NetworkManager, `wpa_supplicant`, `dhcpcd` a `iwd`).
+Typical symptom: `iwctl station wlan0 connect ...` finishes, but the connection
+drops shortly after, or networks behave strangely in `iwctl`. Two managers are
+running at once (NetworkManager, `wpa_supplicant`, `dhcpcd`, and `iwd`).
 
 ```bash
 systemctl is-active iwd NetworkManager wpa_supplicant dhcpcd
@@ -15,7 +15,7 @@ rfkill list
 iwctl device list
 ```
 
-Co s tím (měnit stav systému):
+What to do (changes system state):
 
 ```bash
 sudo systemctl disable --now NetworkManager
@@ -24,27 +24,28 @@ sudo systemctl enable --now iwd
 sudo rfkill unblock wifi
 ```
 
-`net.connman.iwd` na system busu používá vlastní D-Bus policy. Na Archu je v
-`/usr/share/dbus-1/system.d/iwd-dbus.conf` povolený přístup jen pro `root` a
-skupiny `wheel` a `network`. Ověř si skupiny:
+`net.connman.iwd` on the system bus uses its own D-Bus policy. On Arch it is in
+`/usr/share/dbus-1/system.d/iwd-dbus.conf` and only allows `root` and the
+`wheel` and `network` groups. Check your groups:
 
 ```bash
 id
-# uid=1000(jirka) gid=1000(jirka) skupiny=...,998(wheel)
+# uid=1000(jirka) gid=1000(jirka) groups=...,998(wheel)
 ```
 
-Když uživatel není ve `wheel` ani `network`, `iwctL` i applet/GUI dostanou
-přístup odmítnutý. Řešení je přidat uživatele do skupiny a znovu se přihlásit
-(nebo restartovat session). Síťové operace pak jdou přes system D-Bus, žádný
-`sudo` ani `pkexec` není potřeba.
+If the user is in neither `wheel` nor `network`, `iwctl` and the applet/GUI
+get access denied. Add the user to a group and log in again (or restart the
+session). Network operations then go through the system D-Bus with no `sudo`
+or `pkexec` needed.
 
-## Po připojení není IP adresa
+## Connected but no IP address
 
-`iwctl station wlan0 show` ukáže `State: connected`, ale `ip -br addr show wlan0`
-nemá IPv4. To znamená, že se nepovedl DHCP, ne že selhalo Wi-Fi.
+`iwctl station wlan0 show` says `State: connected`, but `ip -br addr show
+wlan0` has no IPv4. That means DHCP failed, not Wi-Fi.
 
-Na tomto stroji IP přiděluje `systemd-networkd` (`/etc/systemd/network/20-wlan.network`,
-`DHCP=yes`) a `iwd` má `EnableNetworkConfiguration` vypnuté (default). Kontrola:
+On the development machine IP addresses are assigned by `systemd-networkd`
+(`/etc/systemd/network/20-wlan.network`, `DHCP=yes`) and `iwd` has
+`EnableNetworkConfiguration` off (default). Check:
 
 ```bash
 systemctl is-active systemd-networkd
@@ -52,7 +53,7 @@ networkctl status wlan0
 journalctl -u iwd -u systemd-networkd -b --no-pager | tail -50
 ```
 
-Druhá varianta je nechat DHCP na `iwd`:
+The other option is to let `iwd` handle DHCP:
 
 ```ini
 # /etc/iwd/main.conf
@@ -63,31 +64,31 @@ EnableNetworkConfiguration=true
 NameResolvingService=systemd
 ```
 
-Pak ale nesmí stejné rozhraní řešit ještě `systemd-networkd` nebo `dhcpcd`.
-Vyber si jednu cestu. Po změně konfigurace:
+But then the same interface must not also be managed by `systemd-networkd` or
+`dhcpcd`. Pick one path. After changing the configuration:
 
 ```bash
 sudo systemctl restart iwd
 ```
 
-Pozn.: z `iwd` D-Bus rozhraní se IPv4 adresa nedá přečíst přímo ze
-`Station` properties (v iwd 3.12 tam není). `iwd-core` ji čte přes `getifaddrs`
-a páruje podle názvu zařízení. `iwctl station show` ji vypisuje stejně.
+Note: the IPv4 address cannot be read directly from iwd's D-Bus `Station`
+properties (it isn't there in iwd 3.12). `iwd-core` reads it via `getifaddrs`
+and matches by device name. `iwctl station show` prints it the same way.
 
-## `iwctl scan` vrací staré nebo prázdné výsledky
+## `iwctl scan` returns stale or empty results
 
-`Scan` je asynchronní. `iwctl station wlan0 scan` jen pošle požadavek a hned
-skončí. Když hned zavoláš `get-networks`, dostaneš předchozí seznam (nebo
-prázdný). Navíc iwd scan rate-limituje a při častém volání vrátí chybu
-`Busy`/`InProgress`.
+`Scan` is asynchronous. `iwctl station wlan0 scan` just sends the request and
+exits immediately. If you call `get-networks` right away, you get the previous
+list (or an empty one). iwd also rate-limits scans and returns
+`Busy`/`InProgress` when called too often.
 
-`iwd-core::scan_and_wait()` proto:
+`iwd-core::scan_and_wait()` therefore:
 
-1. zavolá `Scan`,
-2. počká 350 ms,
-3. polluje `Station.Scanning` každých 250 ms, dokud není `false` (timeout 10 s).
+1. calls `Scan`,
+2. waits 350 ms,
+3. polls `Station.Scanning` every 250 ms until it is `false` (timeout 10 s).
 
-Pro ruční ladění:
+For manual debugging:
 
 ```bash
 iwctl station wlan0 scan
@@ -95,101 +96,105 @@ sleep 3
 iwctl station wlan0 get-networks rssi-dbms
 ```
 
-`get-networks rssi-dbms` je důležitý: místo hvězdiček vypíše hodnotu v
-setinách dBm (`-4400` = -44 dBm). Toho využívá fallback parser v `iwctl.rs`.
+`get-networks rssi-dbms` is important: instead of stars it prints the value in
+hundredths of dBm (`-4400` = -44 dBm). The fallback parser in `iwctl.rs` uses
+it.
 
-## Interaktivní prompt `iwctl` na heslo
+## Interactive `iwctl` passphrase prompt
 
-`iwctl station wlan0 connect MojeSit` se na heslo zeptá na stdin. Z GUI nebo
-skriptu to znamená věčné čekání nebo rozbitý výstup. Vždy použij neinteraktivní
-formu:
+`iwctl station wlan0 connect MyNet` prompts for a passphrase on stdin. From a
+GUI or script that means waiting forever or a broken output. Always use the
+non-interactive form:
 
 ```bash
-iwctl --dont-ask --passphrase 'tajne-heslo' station wlan0 connect 'Moje Sit'
+iwctl --dont-ask --passphrase 'secret-pass' station wlan0 connect 'My Net'
 ```
 
-Pořadí je důležité: `--passphrase` a `--dont-ask` musí být před příkazy
-(`getopt_long` je zpracuje na začátku). SSID se předává jako jeden argument,
-takže mezery v názvu fungují bez dalšího escapování. V Rustu je to
-`Command::arg(ssid)`, ne skládání shellového řetězce.
+Order matters: `--passphrase` and `--dont-ask` must come before the command
+(`getopt_long` processes them at the beginning). The SSID is passed as a
+single argument, so spaces work without extra escaping. In Rust that is
+`Command::arg(ssid)`, not a shell string.
 
-Primární cesta v `iwd-core` je D-Bus agent: při `Network.Connect()` si iwd
-vyžádá `RequestPassphrase(o)` na našem objektu `/org/iwd_xfce/Agent`. Fallback
-přes `iwctl` se použije jen tehdy, když D-Bus vůbec nejde.
+The primary path in `iwd-core` is the D-Bus agent: on `Network.Connect()` iwd
+asks for `RequestPassphrase(o)` on our object `/org/iwd_xfce/Agent`. The
+`iwctl` fallback is only used when D-Bus is completely unavailable.
 
-## Parsování `iwctl` výstupu
+## Parsing `iwctl` output
 
-Výstup `iwctl` není strojový formát. Na co si dát pozor:
+`iwctl` output is not a machine format. Things to watch out for:
 
-- **ANSI kódy** — tabulky mají `\x1b[1;90m`, `\x1b[90m`, `\x1b[0m`. Před parsováním
-  je `strip_ansi()` odstraní (CSI i OSC sekvence).
-- **Pevné sloupce** — hlavička `Network name  Security  Signal` určuje pozice
-  sloupců. Data mají před názvem 6 znaků (2 mezery + případný marker `>`).
-  Pozor: UTF-8 znaky jsou v bajtech, ale sloupce jsou také bajtové, takže
-  naivní `char` indexování rozbije názvy s diakritikou. `slice()` hlídá
-  char boundaries.
-- **Dlouhé SSID** — když SSID přesáhne šířku sloupce (32 bajtů), `printf %-32s`
-  sloupec nezkrátí a posune `Security` i `Signal` doprava. Parser to pozná
-  podle délky řádku a přejde na fallback „zprava“: poslední token je signál,
-  před ním security (včetně `wep (unsupported)`), zbytek je SSID.
-- **Skryté sítě** — řádek má prázdný název. `Network { hidden: true, ssid: "" }`
-  a GUI zobrazí „Skrytá síť“ bez tlačítka Připojit.
-- **Hvězdičky místo dBm** — starší výstup nebo bez `rssi-dbms`: `*` = 25 %,
-  `**` = 50 %, `***` = 75 %, `****` = 100 %. Přesná hodnota RSSI pak chybí
+- **ANSI codes** — tables contain `\x1b[1;90m`, `\x1b[90m`, `\x1b[0m`. Before
+  parsing, `strip_ansi()` removes them (CSI and OSC sequences).
+- **Fixed columns** — the header `Network name  Security  Signal` defines the
+  column positions. Data rows have 6 characters before the name (2 spaces +
+  optional `>` marker). Beware: UTF-8 characters are bytes and columns are
+  byte-based too, so naive `char` indexing breaks names with diacritics.
+  `slice()` respects char boundaries.
+- **Long SSIDs** — when an SSID exceeds the column width (32 bytes), `printf
+  %-32s` doesn't truncate it and shifts `Security` and `Signal` to the right.
+  The parser detects this from line length and switches to a right-side
+  fallback: the last token is signal, before it security (including
+  `wep (unsupported)`), the rest is the SSID.
+- **Hidden networks** — the row has an empty name. `Network { hidden: true,
+  ssid: "" }` and the GUI shows "Hidden network" without a Connect button.
+- **Stars instead of dBm** — older output or without `rssi-dbms`: `*` = 25 %,
+  `**` = 50 %, `***` = 75 %, `****` = 100 %. The exact RSSI is then missing
   (`rssi: None`).
-- **`No networks available`** — tabulka může mít hlavičku a nulový počet řádků;
-  parser vrátí prázdný `Vec`, ne chybu.
+- **`No networks available`** — the table may have a header and zero rows;
+  the parser returns an empty `Vec`, not an error.
 
-Testy parseru jsou ve `crates/iwd-core/src/iwctl.rs` (`cargo test -p iwd-core`)
-a obsahují reálné fixtury včetně ANSI kódů, UTF-8, mezer a dlouhého SSID.
+Parser tests are in `crates/iwd-core/src/iwctl.rs` (`cargo test -p iwd-core`)
+and include real fixtures with ANSI codes, UTF-8, spaces, and long SSIDs.
 
-## GTK3 a vlákna
+## GTK3 and threads
 
-GTK není thread-safe. Volání `gtk::Label::set_text`, vytváření widgetů nebo
-otevření dialogu z pracovního vlákna skončí pádem (`SIGSEGV`) nebo náhodným
-poškozením stavu. Platí i pro `glib::idle_add_local_once` — to smí být volané
-jen z vlákna, které vlastní main context.
+GTK is not thread-safe. Calling `gtk::Label::set_text`, creating widgets, or
+opening a dialog from a worker thread crashes (`SIGSEGV`) or randomly corrupts
+state. This also applies to `glib::idle_add_local_once` — it may only be called
+from the thread that owns the main context.
 
-Jak je to v `iwd-gui`:
+How `iwd-gui` does it:
 
-- pracovní vlákno dělá jen `Iwd::new()`, `scan_and_wait()`, `list_networks()`
-  atd. a výsledek pošle přes `async_channel::bounded(1)`,
-- hlavní vlákno má `glib::spawn_future_local(async move { rx.recv().await ... })`
-  a teprve tam aktualizuje widgety.
+- the worker thread only does `Iwd::new()`, `scan_and_wait()`,
+  `list_networks()`, etc., and sends the result over
+  `async_channel::bounded(1)`,
+- the main thread has `glib::spawn_future_local(async move { rx.recv().await
+  ... })` and updates widgets there.
 
-Proč ne `glib::MainContext::invoke`: vyžaduje `FnOnce() + Send + 'static`, ale
-`gtk::Widget` v gtk-rs 0.19 není `Send`. `async-channel` je malá závislost a
-řeší to bez pollování a bez `unsafe`.
+Why not `glib::MainContext::invoke`: it requires `FnOnce() + Send + 'static`,
+but `gtk::Widget` is not `Send` in gtk-rs 0.19. `async-channel` is a small
+dependency and solves it without polling or `unsafe`.
 
-Síťové operace mohou trvat dlouho: `Network.Connect()` čeká i na DHCP (iwd
-dokumentace uvádí ~30 s na BSS). Proto nesmí běžet v GTK main threadu. Během
-čekání je vidět spinner a tlačítka jsou disabled.
+Network operations can take a long time: `Network.Connect()` also waits for
+DHCP (iwd documentation mentions ~30 s per BSS). That's why it must not run on
+the GTK main thread. While busy, a spinner is shown and buttons are disabled.
 
 ## XFCE Genmon XML
 
-`xfce4-genmon-plugin` čte stdout jako XML. Když data obsahují `&`, `<` nebo `>`
-(např. SSID `Kav&rna <5G>` v tooltipu), musí se escapovat, jinak plugin XML
-odmítne a panel nezobrazí nic nebo starou hodnotu.
+`xfce4-genmon-plugin` reads stdout as XML. If data contains `&`, `<`, or `>`
+(e.g. SSID `Kav&rna <5G>` in the tooltip), it must be escaped, otherwise the
+plugin rejects the XML and the panel shows nothing or a stale value.
 
-`iwd-applet` vypisuje jen `<icon>`, `<iconclick>` a `<tool>` — žádný `<txt>`.
-Escapuje `tool` (`escape_xml`) a navíc zahazuje kontrolní znaky < 0x20 kromě
-`\t`, `\n`, `\r`, které nejsou v XML 1.0 platné. Ověření:
+`iwd-applet` prints only `<icon>`, `<iconclick>`, and `<tool>` — no `<txt>`.
+It escapes `tool` (`escape_xml`) and drops control characters < 0x20 except
+`\t`, `\n`, `\r`, which aren't valid in XML 1.0. Verify:
 
 ```bash
 iwd-applet --genmon | xmllint --noout -
 iwd-applet --genmon
 ```
 
-Když v `tool` chybí nové řádky nebo se text slije, zkontroluj, že výstup není
-zalomený shellem a že v Genmon properties není zaškrtnuté „Run in terminal“.
-Klik na ikonu řeší `<iconclick>iwd-gui</iconclick>` (v genmon 4.3.0 se `<click>`
-vztahuje k `<img>`, ne k `<icon>` — proto s `<click>` klik na ikonu nic nedělal).
-Spouští `iwd-gui` podle `PATH` panelu; pokud panel binárku nenajde, dej ji do
-`/usr/local/bin` a restartuj panel (`xfce4-panel -r`).
+If newlines are missing in `tool` or text runs together, check that the output
+isn't wrapped by a shell and that "Run in terminal" isn't checked in Genmon
+properties. Icon clicks are handled by `<iconclick>iwd-gui</iconclick>` (in
+genmon 4.3.0 `<click>` refers to `<img>`, not `<icon>` — that's why clicking
+the icon did nothing with `<click>`). It launches `iwd-gui` from the panel's
+`PATH`; if the panel can't find the binary, put it in `/usr/local/bin` and
+restart the panel (`xfce4-panel -r`).
 
-## Build: chybí `pkg-config` nebo `gtk3`
+## Build: missing `pkg-config` or `gtk3`
 
-Při `cargo build` se může objevit:
+`cargo build` may fail with:
 
 ```
 error: failed to run custom build command for `gtk-sys v0.19.0`
@@ -197,15 +202,15 @@ The system library `gtk+-3.0` required by crate `gtk-sys` was not found.
 The file `gtk+-3.0.pc` needs to be installed...
 ```
 
-Chybí `pkgconf` (poskytuje `pkg-config`) nebo vývojové soubory GTK3:
+Install `pkgconf` (provides `pkg-config`) and GTK3 development files:
 
 ```bash
 sudo pacman -S --needed pkgconf gtk3
-pkg-config --modversion gtk+-3.0   # 3.24.52 na tomto stroji
+pkg-config --modversion gtk+-3.0   # 3.24.52 on this machine
 ```
 
-Stejná chyba nastane, když `PKG_CONFIG_PATH` je rozbité. `cargo-audit` a
-`cargo-deny` jsou v Arch repu:
+The same error appears when `PKG_CONFIG_PATH` is broken. `cargo-audit` and
+`cargo-deny` are in the Arch repos:
 
 ```bash
 sudo pacman -S --needed cargo-audit cargo-deny
@@ -213,63 +218,65 @@ sudo pacman -S --needed cargo-audit cargo-deny
 
 ## Rust toolchain
 
-Po čerstvé instalaci `rustup` bez toolchainu:
+After a fresh `rustup` install with no toolchain:
 
 ```
 error: rustup could not choose a version of rustc to run, because one wasn't specified explicitly, and no default is configured.
 ```
 
-Řešení:
+Fix:
 
 ```bash
 rustup default stable
 rustc --version   # 1.100.1 (20ddd0171 2026-11-25)
 ```
 
-Když se první `rustup default stable` přeruší (např. Ctrl+C), zůstane
-rozpracovaný adresář a `rustc --version` hlásí `error reading rustc version`.
-Pomůže `rustup update stable`, které komponenty přestahne.
+If the first `rustup default stable` is interrupted (e.g. Ctrl+C), a partial
+directory remains and `rustc --version` reports `error reading rustc version`.
+`rustup update stable` fixes the components.
 
-## Práva, polkit a spouštění z panelu
+## Permissions, polkit, and launching from the panel
 
-`xfce4-panel` dědí prostředí session, ale ne prostředí terminálu, ve kterém jsi
-něco exportoval. Typické problémy:
+`xfce4-panel` inherits the session environment, but not the environment of the
+terminal where you exported something. Typical issues:
 
-- `iwd-applet` v panelu funguje, `--toggle` z terminálu ne: jiný `PATH` nebo
-  uživatel není ve `wheel`/`network`.
-- klik na ikonu nic neudělá: v XML je `<click>` místo `<iconclick>`, nebo
-  `iwd-gui` není v `PATH` panelu.
-- Applet z terminálu běží, z panelu hlásí chybu (`AccessDenied` v tooltipu): D-Bus
-  policy pustí jen `root`, `wheel`, `network`.
-- `iwd` D-Bus je na system busu (`/run/dbus/system_bus_socket`). Pokud máš v
-  prostředí nastavené `DBUS_SYSTEM_BUS_ADDRESS` na něco jiného, `zbus` i
-  `iwctl` se nedostanou k iwd.
+- `iwd-applet` works in the panel, `--toggle` from a terminal doesn't:
+  different `PATH` or the user isn't in `wheel`/`network`.
+- clicking the icon does nothing: the XML has `<click>` instead of
+  `<iconclick>`, or `iwd-gui` isn't in the panel's `PATH`.
+- the applet works from a terminal but reports an error in the panel
+  (`AccessDenied` in the tooltip): the D-Bus policy only allows `root`,
+  `wheel`, `network`.
+- iwd's D-Bus is on the system bus (`/run/dbus/system_bus_socket`). If your
+  environment sets `DBUS_SYSTEM_BUS_ADDRESS` to something else, `zbus` and
+  `iwctl` won't reach iwd.
 
-Naše aplikace `pkexec` nepoužívají. Naopak `pkexec` v neinteraktivním shellu
-často selže s `Error creating textual authentication agent: Error opening
-current controlling terminal`; není to chyba appletu. Pro instalaci balíčků
-použij `sudo pacman` z terminálu.
+Our apps don't use `pkexec`. In fact `pkexec` in a non-interactive shell often
+fails with `Error creating textual authentication agent: Error opening current
+controlling terminal`; that's not an applet bug. Install packages with `sudo
+pacman` from a terminal.
 
-## Síťové zařízení změní jméno (wlan0 → wlan1/wlan2)
+## Network device changes name (wlan0 → wlan1/wlan2)
 
-Při vypnutí a zapnutí rádia (`iwd-applet --toggle`, `iwctl device ... Powered off`)
-iwd adaptér znovu zaregistruje a jméno rozhraní se může změnit, např. `wlan0`
-na `wlan2`. Nikdy nehardcoduj jméno rozhraní. `iwd-core` ho zjišťuje při každém
-spuštění přes `GetManagedObjects` (D-Bus) nebo `iwctl device list` (fallback).
+Turning the radio off and on (`iwd-applet --toggle`, `iwctl device ... Powered
+off`) re-registers the adapter and the interface name may change, e.g. `wlan0`
+to `wlan2`. Never hardcode the interface name. `iwd-core` discovers it on
+every run via `GetManagedObjects` (D-Bus) or `iwctl device list` (fallback).
 
-Pozor: `iwd-applet --toggle` vypne rádio a tím odpojí i aktuální Wi-Fi. Je to
-záměrné (klávesová zkratka „Wi-Fi on/off“), ale nedávej ho na klik panelu bez
-rozmyslu. Pro klik na panel je `<iconclick>iwd-gui</iconclick>`.
+Warning: `iwd-applet --toggle` turns the radio off and disconnects the current
+Wi-Fi. That's intentional (a "Wi-Fi on/off" shortcut), but don't bind it to a
+panel click without thinking. A panel click should use
+`<iconclick>iwd-gui</iconclick>`.
 
-## `cargo-audit` / `cargo-deny` nálezy
+## `cargo-audit` / `cargo-deny` findings
 
-Aktuální stav projektu (2026-12-23): `cargo audit` i
-`cargo deny check advisories` jsou čisté (0 zranitelných závislostí, 116 crate
-v `Cargo.lock`). `cargo deny check` navíc projde `bans`, `licenses` a `sources`;
-u `windows-sys`/`windows-link` jen varuje o duplicitních verzích (jsou to
-Windows-only závislosti `zbus`/`rustix`, na Linuxu se nelinkují).
+Current project status (2026-12-23): `cargo audit` and `cargo deny check
+advisories` are clean (0 vulnerable dependencies, 116 crates in `Cargo.lock`).
+`cargo deny check` also passes `bans`, `licenses`, and `sources`; it only warns
+about duplicate versions of `windows-sys`/`windows-link` (Windows-only
+dependencies of `zbus`/`rustix`, not linked on Linux).
 
-Když se objeví advisory, výstup vypadá např. takto:
+When an advisory appears, output looks like:
 
 ```
 error[vulnerability]: Marvin Attack: potential key recovery through timing sidechannels
@@ -278,15 +285,16 @@ error[vulnerability]: Marvin Attack: potential key recovery through timing sidec
    │ RUSTSEC-2023-0071
 ```
 
-Postup:
+Workflow:
 
-1. Zjisti, kdo crate tahá: `cargo tree -i rsa`.
-2. Zkus upgrade: `cargo update -p rsa`. Pokud je v `Cargo.toml` starý
-   major/minor, uprav ho na novější kompatibilní verzi.
-3. Když oprava neexistuje nebo je závislost jen build-time/unused, vyměň crate
-   nebo odstraň feature. Např. `proc-macro-error` (RUSTSEC-2024-0370) je
-   unmaintained; novější verze crate ho často už nepoužívají.
-4. Teprve když není jiná cesta, přidej výjimku s odůvodněním a datem revize do
+1. Find out who pulls the crate: `cargo tree -i rsa`.
+2. Try an upgrade: `cargo update -p rsa`. If `Cargo.toml` has an old
+   major/minor, change it to a newer compatible version.
+3. If no fix exists or the dependency is only build-time/unused, replace the
+   crate or remove the feature. For example `proc-macro-error`
+   (RUSTSEC-2024-0370) is unmaintained; newer crate versions often don't use
+   it anymore.
+4. Only as a last resort, add an exception with a reason and review date to
    `deny.toml`:
 
    ```toml
@@ -294,40 +302,41 @@ Postup:
    ignore = ["RUSTSEC-2023-0071"]
    ```
 
-   Pro `cargo audit` lze totéž udělat v `.cargo/audit.toml` nebo jednorázově
-   `cargo audit --ignore RUSTSEC-2023-0071`. Výjimku vždy ber jako dluh, ne
-   jako řešení.
-5. Po změnách znovu spusť `cargo audit`, `cargo deny check` a `cargo test`.
+   For `cargo audit` the same can be done in `.cargo/audit.toml` or one-off
+   with `cargo audit --ignore RUSTSEC-2023-0071`. Always treat exceptions as
+   debt, not a fix.
+5. After changes rerun `cargo audit`, `cargo deny check`, and `cargo test`.
 
-Další časté nálezy:
+Other common findings:
 
-- **Yanked crate** (`warning: package ... was yanked`): crate byl stažen
-  z crates.io, ale v lockfile zůstal. `cargo update -p <crate>` obvykle vybere
-  jinou verzi.
-- **Unmaintained** (`RUSTSEC-2024-0384` apod.): není to CVE, ale crate nemá
-  maintainera. Řeš upgradem nebo náhradou; long-term riziko ber vážně.
-- **`cargo deny` licences**: nepovolená licence (např. GPL dependency) —
-  uprav `[licenses].allow` jen pokud licenci skutečně akceptuješ, jinak vyměň
-  crate.
+- **Yanked crate** (`warning: package ... was yanked`): the crate was pulled
+  from crates.io but remained in the lockfile. `cargo update -p <crate>`
+  usually picks another version.
+- **Unmaintained** (`RUSTSEC-2024-0384` etc.): not a CVE, but the crate has no
+  maintainer. Upgrade or replace it; take the long-term risk seriously.
+- **`cargo deny` licenses**: disallowed license (e.g. a GPL dependency) —
+  change `[licenses].allow` only if you actually accept the license, otherwise
+  replace the crate.
 
-## Chyby z vývoje (gtk-rs 0.19 / zbus 6.8)
+## Development errors (gtk-rs 0.19 / zbus 6.8)
 
-Tyto chyby se objevily při psaní kódu a jsou vyřešené:
+These errors appeared while writing the code and are resolved:
 
 - `error[E0599]: no method named 'builder' found for struct 'Proxy'` — zbus 6
-  zrušil blocking API i `Proxy::builder`. Používá se
-  `Proxy::new(&conn, dest, path, iface).await` a `zbus::block_on(...)`.
-  Settery `Builder` v zbus 6 vrací `Self`, ne `Result`, takže na ně nepatří `?`.
+  removed the blocking API and `Proxy::builder`. Use
+  `Proxy::new(&conn, dest, path, iface).await` and `zbus::block_on(...)`.
+  `Builder` setters in zbus 6 return `Self`, not `Result`, so no `?` on them.
 - `String: TryFrom<&OwnedVariant> is not satisfied` — `TryFrom<&OwnedVariant>`
-  je jen pro `&str`; pro `String`/`OwnedObjectPath` použij `v.try_clone()` nebo
-  `<&str>::try_from(v)`.
-- `cannot find function Inhibit in crate gtk` — gtk-rs 0.19 používá
-  `glib::Propagation::Proceed|Stop` místo `gtk::Inhibit`.
-- `Dialog::with_buttons` je v gtk-rs 0.19 neimplementované (`Unimplemented`);
-  dialog se skládá z `Dialog::new()` + `add_button()`.
-- `chyba CSS: <data>:116:13 'transform' is not a valid property name` — GTK3
-  CSS nezná `transform`. Fade-in řádků je proto jen přes `opacity` +
-  `transition: opacity 220ms ease`; pulzování je `@keyframes` na `opacity`.
-  `box-shadow` GTK3 CSS naopak přijímá.
-- `gtk::Settings::default().is_gtk_enable_animations()` je potřeba brát z
-  `gtk::prelude::*`; hodnota může být `None`, když ještě není default screen.
+  only exists for `&str`; for `String`/`OwnedObjectPath` use `v.try_clone()`
+  or `<&str>::try_from(v)`.
+- `cannot find function Inhibit in crate gtk` — gtk-rs 0.19 uses
+  `glib::Propagation::Proceed|Stop` instead of `gtk::Inhibit`.
+- `Dialog::with_buttons` is unimplemented in gtk-rs 0.19 (`Unimplemented`);
+  build dialogs from `Dialog::new()` + `add_button()`.
+- `CSS error: <data>:116:13 'transform' is not a valid property name` — GTK3
+  CSS doesn't know `transform`. Row fade-in is therefore only `opacity` +
+  `transition: opacity 220ms ease`; pulsing is `@keyframes` on `opacity`.
+  `box-shadow` is accepted by GTK3 CSS.
+- `gtk::Settings::default().is_gtk_enable_animations()` needs the
+  `gtk::prelude::*` import; the value can be `None` when there is no default
+  screen yet.
