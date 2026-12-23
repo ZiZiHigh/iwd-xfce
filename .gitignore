@@ -1,0 +1,15 @@
+# Rust / Cargo
+/target
+**/*.rs.bk
+**/*.swp
+**/*.swo
+*~
+.DS_Store
+
+# Editors / IDEs
+.idea/
+.vscode/
+*.code-workspace
+
+# Runtime / logs
+*.log

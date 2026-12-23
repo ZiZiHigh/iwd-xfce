@@ -1,0 +1,15 @@
+[package]
+name = "iwd-applet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "iwd-applet"
+path = "src/main.rs"
+
+[dependencies]
+iwd-core = { path = "../iwd-core", version = "0.1.0" }
+serde.workspace = true
+serde_json.workspace = true
