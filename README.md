@@ -51,19 +51,20 @@ cargo-audit cargo-deny`). Konfigurace pro `cargo deny` je v `deny.toml`.
 ## Instalace appletu do XFCE panelu
 
 1. Binárky dej někam do `PATH` (např. `~/.local/bin` nebo `/usr/local/bin`).
-   `<click>` v XML volá `iwd-gui` podle `PATH` panelu, takže tam musí být obě.
+   `<iconclick>` v XML volá `iwd-gui` podle `PATH` panelu, takže tam musí být obě.
 2. Pravé tlačítko na panel → **Panel** → **Přidat nové položky…** →
    **Generic Monitor (Genmon)**.
 3. V nastavení položky (pravé tlačítko → **Vlastnosti**):
    - **Příkaz**: `iwd-applet --genmon` (nebo jen `iwd-applet`)
    - **Perioda**: `5` s
-   - **Popisek**: nechat prázdné (text jde z `<txt>`)
+   - **Popisek**: nechat prázdné (applet zobrazuje jen ikonu)
    - **Run in terminal**: vypnuto
 4. Kliknutí na applet spustí `iwd-gui`.
 
-Applet vypisuje `<txt>`, `<icon>`, `<tool>` a `<click>`. Ikony jsou
-symbolické z tématu (`network-wireless-signal-*-symbolic`), text i tooltip jsou
-XML-escapované. Pro rychlou kontrolu bez panelu:
+Applet vypisuje jen `<icon>`, `<iconclick>` a `<tool>` — v panelu je vidět
+samotná ikona Wi-Fi bez textu. Ikony jsou symbolické z tématu
+(`network-wireless-signal-*-symbolic`), tooltip je XML-escapovaný. Pro rychlou
+kontrolu bez panelu:
 
 ```bash
 iwd-applet --genmon | xmllint --noout -    # nebo jen vizuálně

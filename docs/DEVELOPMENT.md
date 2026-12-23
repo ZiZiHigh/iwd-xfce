@@ -131,8 +131,9 @@ jako u `Status`, ať JSON není plný `null`.
 `main.rs` je malý dispatcher podle `std::env::args().nth(1)`:
 
 - bez argumentu nebo `--genmon`: `Iwd::new().and_then(|i| i.status())`, výstup
-  `render_genmon` — `<txt>`, `<icon>`, `<tool>`, `<click>iwd-gui</click>`.
-  Při chybě `render_error` vypíše `<txt>Offline</txt>` apod.
+  `render_genmon` — `<icon>`, `<iconclick>iwd-gui</iconclick>`, `<tool>` (žádný
+  `<txt>`, panel zobrazí jen ikonu). Při chybě `render_error` vypíše
+  disconnected ikonu se stejným `<iconclick>`.
 - `--json`: stav jako pretty JSON; při chybě `{"error": "..."}` a exit 1.
 - `--toggle`: `toggle_power()` (přepne rádio) a vypíše stav.
 - `-h`/`--help` a neznámý argument (exit 2).
@@ -141,7 +142,8 @@ jako u `Status`, ať JSON není plný `null`.
 znaky < 0x20 (mimo `\t \n \r`, které XML 1.0 nepovoluje jinde než v textu —
 stejně se hodí je nahradit mezerou). Ikony podle procent: ≥75 excellent,
 ≥50 good, ≥25 ok, jinak weak; disconnected/acquiring mají vlastní ikonu.
-Testy pokrývají escaping a renderování stavů.
+Testy pokrývají escaping a renderování stavů (včetně toho, že výstup
+neobsahuje `<txt>`).
 
 ## iwd-gui
 

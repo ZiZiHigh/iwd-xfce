@@ -67,26 +67,10 @@ fn run_genmon() -> String {
 }
 
 fn render_genmon(status: &Status) -> String {
-    let (txt, icon) = match status.state.as_str() {
-        "connected" => {
-            let ssid = status
-                .ssid
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or("(skrytá síť)");
-            (
-                format!("📶 {ssid}"),
-                signal_icon(status.signal.unwrap_or(0)),
-            )
-        }
-        "connecting" | "disconnecting" => (
-            "📶 Připojuji…".to_string(),
-            "network-wireless-acquiring-symbolic",
-        ),
-        _ => (
-            "Offline".to_string(),
-            "network-wireless-disconnected-symbolic",
-        ),
+    let icon = match status.state.as_str() {
+        "connected" => signal_icon(status.signal.unwrap_or(0)),
+        "connecting" | "disconnecting" => "network-wireless-acquiring-symbolic",
+        _ => "network-wireless-disconnected-symbolic",
     };
 
     let mut tool = format!("Stav: {}", state_label(status));
@@ -114,20 +98,19 @@ fn render_genmon(status: &Status) -> String {
     }
 
     format!(
-        "<txt>{}</txt>\n<icon>{}</icon>\n<tool>{}</tool>\n<click>{}</click>\n",
-        escape_xml(&txt),
+        "<icon>{}</icon>\n<iconclick>{}</iconclick>\n<tool>{}</tool>\n",
         icon,
-        escape_xml(&tool),
-        CLICK
+        CLICK,
+        escape_xml(&tool)
     )
 }
 
 fn render_error(message: &str) -> String {
     let tool = format!("Stav: chyba\n{message}");
     format!(
-        "<txt>Offline</txt>\n<icon>network-wireless-disconnected-symbolic</icon>\n<tool>{}</tool>\n<click>{}</click>\n",
-        escape_xml(&tool),
-        CLICK
+        "<icon>network-wireless-disconnected-symbolic</icon>\n<iconclick>{}</iconclick>\n<tool>{}</tool>\n",
+        CLICK,
+        escape_xml(&tool)
     )
 }
 
@@ -196,10 +179,11 @@ mod tests {
             powered: true,
         };
         let xml = render_genmon(&status);
-        assert!(xml.contains("<txt>📶 Kav&amp;rna &lt;5G&gt;</txt>"));
+        assert!(!xml.contains("<txt>"));
+        assert!(!xml.contains("📶"));
         assert!(xml.contains("<icon>network-wireless-signal-excellent-symbolic</icon>"));
+        assert!(xml.contains("<iconclick>iwd-gui</iconclick>"));
         assert!(xml.contains("<tool>Stav: připojeno\nSSID: Kav&amp;rna &lt;5G&gt;"));
-        assert!(xml.contains("<click>iwd-gui</click>"));
         assert!(!xml.contains("Kav&rna"));
     }
 
@@ -212,13 +196,13 @@ mod tests {
             ..Default::default()
         };
         let xml = render_genmon(&status);
-        assert!(xml.contains("<txt>Offline</txt>"));
-        assert!(xml.contains("network-wireless-disconnected-symbolic"));
+        assert!(!xml.contains("<txt>"));
+        assert!(xml.contains("<icon>network-wireless-disconnected-symbolic</icon>"));
+        assert!(xml.contains("<iconclick>iwd-gui</iconclick>"));
 
         status.state = "connecting".into();
         let xml = render_genmon(&status);
-        assert!(xml.contains("<txt>📶 Připojuji…</txt>"));
-        assert!(xml.contains("network-wireless-acquiring-symbolic"));
+        assert!(xml.contains("<icon>network-wireless-acquiring-symbolic</icon>"));
     }
 
     #[test]

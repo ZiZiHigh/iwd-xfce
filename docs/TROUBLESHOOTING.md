@@ -167,16 +167,13 @@ dokumentace uvádí ~30 s na BSS). Proto nesmí běžet v GTK main threadu. Běh
 
 ## XFCE Genmon XML
 
-`xfce4-genmon-plugin` čte stdout jako XML. Když SSID obsahuje `&`, `<` nebo `>`
-(např. `Kav&rna <5G>`), musí se escapovat, jinak plugin XML odmítne a panel
-nezobrazí nic nebo starou hodnotu:
+`xfce4-genmon-plugin` čte stdout jako XML. Když data obsahují `&`, `<` nebo `>`
+(např. SSID `Kav&rna <5G>` v tooltipu), musí se escapovat, jinak plugin XML
+odmítne a panel nezobrazí nic nebo starou hodnotu.
 
-```xml
-<txt>📶 Kav&amp;rna &lt;5G&gt;</txt>
-```
-
-`iwd-applet` escapuje `txt` i `tool` (`escape_xml`) a navíc zahazuje kontrolní
-znaky < 0x20 kromě `\t`, `\n`, `\r`, které nejsou v XML 1.0 platné. Ověření:
+`iwd-applet` vypisuje jen `<icon>`, `<iconclick>` a `<tool>` — žádný `<txt>`.
+Escapuje `tool` (`escape_xml`) a navíc zahazuje kontrolní znaky < 0x20 kromě
+`\t`, `\n`, `\r`, které nejsou v XML 1.0 platné. Ověření:
 
 ```bash
 iwd-applet --genmon | xmllint --noout -
@@ -185,9 +182,10 @@ iwd-applet --genmon
 
 Když v `tool` chybí nové řádky nebo se text slije, zkontroluj, že výstup není
 zalomený shellem a že v Genmon properties není zaškrtnuté „Run in terminal“.
-`<click>iwd-gui</click>` spustí `iwd-gui` podle `PATH`; pokud panel binárku
-nenajde, dej ji do `/usr/local/bin` nebo `~/.local/bin` a restartuj panel
-(`xfce4-panel -r`).
+Klik na ikonu řeší `<iconclick>iwd-gui</iconclick>` (v genmon 4.3.0 se `<click>`
+vztahuje k `<img>`, ne k `<icon>` — proto s `<click>` klik na ikonu nic nedělal).
+Spouští `iwd-gui` podle `PATH` panelu; pokud panel binárku nenajde, dej ji do
+`/usr/local/bin` a restartuj panel (`xfce4-panel -r`).
 
 ## Build: chybí `pkg-config` nebo `gtk3`
 
@@ -239,8 +237,9 @@ něco exportoval. Typické problémy:
 
 - `iwd-applet` v panelu funguje, `--toggle` z terminálu ne: jiný `PATH` nebo
   uživatel není ve `wheel`/`network`.
-- `<click>iwd-gui</click>` nic neudělá: `iwd-gui` není v `PATH` panelu.
-- Applet z terminálu běží, z panelu hlásí `Offline` s `AccessDenied`: D-Bus
+- klik na ikonu nic neudělá: v XML je `<click>` místo `<iconclick>`, nebo
+  `iwd-gui` není v `PATH` panelu.
+- Applet z terminálu běží, z panelu hlásí chybu (`AccessDenied` v tooltipu): D-Bus
   policy pustí jen `root`, `wheel`, `network`.
 - `iwd` D-Bus je na system busu (`/run/dbus/system_bus_socket`). Pokud máš v
   prostředí nastavené `DBUS_SYSTEM_BUS_ADDRESS` na něco jiného, `zbus` i
@@ -260,7 +259,7 @@ spuštění přes `GetManagedObjects` (D-Bus) nebo `iwctl device list` (fallback
 
 Pozor: `iwd-applet --toggle` vypne rádio a tím odpojí i aktuální Wi-Fi. Je to
 záměrné (klávesová zkratka „Wi-Fi on/off“), ale nedávej ho na klik panelu bez
-rozmyslu. Pro klik na panel je `<click>iwd-gui</click>`.
+rozmyslu. Pro klik na panel je `<iconclick>iwd-gui</iconclick>`.
 
 ## `cargo-audit` / `cargo-deny` nálezy
 
