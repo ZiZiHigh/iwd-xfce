@@ -444,6 +444,37 @@ pub fn connect(device: &str, ssid: &str, passphrase: Option<&str>) -> Result<()>
     Ok(())
 }
 
+pub fn connect_hidden(device: &str, ssid: &str, passphrase: Option<&str>) -> Result<()> {
+    let ssid = ssid.trim();
+    if ssid.is_empty() {
+        return Err(Error::Iwctl("SSID cannot be empty".into()));
+    }
+    let mut cmd = Command::new("iwctl");
+    cmd.arg("--dont-ask");
+    if let Some(p) = passphrase.filter(|p| !p.is_empty()) {
+        cmd.arg("--passphrase").arg(p);
+    }
+    cmd.args(["station", device, "connect-hidden"]).arg(ssid);
+    let out = cmd
+        .env("LC_ALL", "C")
+        .output()
+        .map_err(|e| Error::Iwctl(format!("cannot run iwctl: {e}")))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    if !out.status.success() || stdout.contains("Invalid network name") || stdout.contains("Failed")
+    {
+        let msg = format!("{} {}", stdout.trim(), stderr.trim())
+            .trim()
+            .to_string();
+        return Err(Error::Iwctl(if msg.is_empty() {
+            format!("iwctl exited with {}", out.status)
+        } else {
+            msg
+        }));
+    }
+    Ok(())
+}
+
 pub fn disconnect(device: &str) -> Result<()> {
     run(&["station", device, "disconnect"]).map(|_| ())
 }
@@ -472,11 +503,11 @@ mod tests {
 \x1b[90m--------------------------------------------------------------------------------
 \x1b[0m\x1b[1;90m      Network name                      Security            Signal
 \x1b[0m\x1b[90m--------------------------------------------------------------------------------
-\x1b[0m  \x1b[1;90m> \x1b[0m  Kakamila                          psk                 -4400   
-      KnezaCottageCZ                    psk                 -8000   
-      Moje Sit  UTF8 \u{2013} kav\u{e1}rna            psk                 -6700   
-      Velmi dlouhy nazev site ktery preleze sloupec  open                -5500   
-                                          psk                 -8100   
+\x1b[0m  \x1b[1;90m> \x1b[0m  Kakamila                          psk                 -4400
+      KnezaCottageCZ                    psk                 -8000
+      Moje Sit  UTF8 \u{2013} kav\u{e1}rna            psk                 -6700
+      Velmi dlouhy nazev site ktery preleze sloupec  open                -5500
+                                          psk                 -8100
 ";
 
     #[test]
@@ -522,8 +553,8 @@ mod tests {
 --------------------------------------------------------------------------------
       Network name                      Security            Signal
 --------------------------------------------------------------------------------
-  >   Kakamila                          psk                 ****   
-      Slabsi                            open                *      
+  >   Kakamila                          psk                 ****
+      Slabsi                            open                *
 ";
         let nets = parse_networks(out, false);
         assert_eq!(nets.len(), 2);
@@ -538,10 +569,10 @@ mod tests {
         let out = "\
                                  Known Networks\x1b[1;90m                                \x1b[0m
 \x1b[90m--------------------------------------------------------------------------------
-\x1b[0m\x1b[1;90m  Name                              Security     Hidden     Last connected     
+\x1b[0m\x1b[1;90m  Name                              Security     Hidden     Last connected
 \x1b[0m\x1b[90m--------------------------------------------------------------------------------
-\x1b[0m  Kakamila                          psk                     Dec 23,  9:19 PM     
-  jebatCigany                       psk                     Nov 29,  1:38 PM     
+\x1b[0m  Kakamila                          psk                     Dec 23,  9:19 PM
+  jebatCigany                       psk                     Nov 29,  1:38 PM
 ";
         assert_eq!(parse_known_names(out), vec!["Kakamila", "jebatCigany"]);
     }
@@ -574,9 +605,9 @@ mod tests {
         let out = "\
                                     Devices\x1b[1;90m                                    \x1b[0m
 \x1b[90m--------------------------------------------------------------------------------
-\x1b[0m\x1b[1;90m  Name                  Address               Powered     Adapter     Mode      
+\x1b[0m\x1b[1;90m  Name                  Address               Powered     Adapter     Mode
 \x1b[0m\x1b[90m--------------------------------------------------------------------------------
-\x1b[0m  wlan0                 d0:37:45:0c:54:2e     on          phy0        station     
+\x1b[0m  wlan0                 d0:37:45:0c:54:2e     on          phy0        station
 ";
         let devs = parse_devices(out);
         assert_eq!(devs.len(), 1);
