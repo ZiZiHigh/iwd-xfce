@@ -341,6 +341,56 @@ pub fn connect(device: &str, ssid: &str, passphrase: Option<&str>) -> Result<()>
     })
 }
 
+pub fn connect_hidden(device: &str, ssid: &str, passphrase: Option<&str>) -> Result<()> {
+    let ssid = ssid.trim().to_string();
+    if ssid.is_empty() {
+        return Err(Error::Iwd("SSID cannot be empty".into()));
+    }
+    let passphrase = passphrase.filter(|p| !p.is_empty()).map(str::to_string);
+    let _ = device;
+    zbus::block_on(async move {
+        let conn = Connection::system().await.map_err(crate::map_dbus)?;
+        let objects = managed(&conn).await?;
+        let station = find_station(&objects).ok_or(Error::NoDevice)?;
+
+        let mut agent_registered = false;
+        if passphrase.is_some() {
+            let agent = Agent {
+                passphrase: passphrase.clone(),
+            };
+            zr(conn.object_server().at(AGENT_PATH, agent).await)?;
+            let obj_path =
+                ObjectPath::try_from(AGENT_PATH).map_err(|e| Error::Iwd(e.to_string()))?;
+            let mgr = proxy(&conn, IWD_PATH, "net.connman.iwd.AgentManager").await?;
+            zr(mgr.call::<_, _, ()>("RegisterAgent", &(obj_path,)).await)?;
+            agent_registered = true;
+        }
+
+        let station_proxy = proxy(&conn, station.path.as_str(), IWD_STATION).await?;
+        let result: zbus::Result<()> = station_proxy
+            .call("ConnectHiddenNetwork", &(ssid.as_str(),))
+            .await;
+
+        if agent_registered
+            && let Ok(mgr) = proxy(&conn, IWD_PATH, "net.connman.iwd.AgentManager").await
+            && let Ok(obj_path) = ObjectPath::try_from(AGENT_PATH)
+        {
+            let _ = mgr.call::<_, _, ()>("UnregisterAgent", &(obj_path,)).await;
+        }
+        zr(result)?;
+
+        let after = managed(&conn).await?;
+        if let Some(st) = find_station(&after)
+            && (st.state == "disconnected" || st.state == "disconnecting")
+        {
+            return Err(Error::Iwd(format!(
+                "connection to hidden network '{ssid}' failed (check SSID and passphrase)"
+            )));
+        }
+        Ok(())
+    })
+}
+
 pub fn forget(ssid: &str) -> Result<()> {
     let ssid = ssid.to_string();
     zbus::block_on(async move {

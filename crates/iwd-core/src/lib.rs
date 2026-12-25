@@ -152,6 +152,13 @@ impl Iwd {
         }
     }
 
+    pub fn connect_hidden(&self, ssid: &str, passphrase: Option<&str>) -> Result<()> {
+        match self.backend {
+            Backend::Dbus => dbus::connect_hidden(&self.device, ssid, passphrase),
+            Backend::Iwctl => iwctl::connect_hidden(&self.device, ssid, passphrase),
+        }
+    }
+
     pub fn disconnect(&self) -> Result<()> {
         match self.backend {
             Backend::Dbus => dbus::disconnect(&self.device),
