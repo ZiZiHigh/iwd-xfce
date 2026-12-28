@@ -359,14 +359,18 @@ pub fn parse_station_show(output: &str, device: &str) -> Status {
     status
 }
 
-pub fn discover() -> Result<String> {
+pub fn list_devices() -> Result<Vec<String>> {
     let out = run(&["device", "list"])?;
-    for (name, _, mode) in parse_devices(&out) {
-        if mode == "station" {
-            return Ok(name);
-        }
+    let mut devices: Vec<String> = parse_devices(&out)
+        .into_iter()
+        .filter(|(_, _, mode)| mode == "station")
+        .map(|(name, _, _)| name)
+        .collect();
+    devices.sort();
+    if devices.is_empty() {
+        return Err(Error::NoDevice);
     }
-    Err(Error::NoDevice)
+    Ok(devices)
 }
 
 fn device_powered(device: &str) -> Option<bool> {

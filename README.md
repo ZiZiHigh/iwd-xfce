@@ -89,11 +89,18 @@ unless you want that.
 ## GUI
 
 `iwd-gui` opens a window with the connection status, current network, nearby
-networks sorted by signal, and buttons **Scan**, **Disconnect**, **Turn Wi-Fi
-on**, plus **Forget** for known networks. Connecting to a secured network asks
-for a passphrase (validated to at least 8 characters); open networks connect
-directly. Network operations run on a worker thread outside the GTK main loop;
-while busy, a spinner is shown and buttons are disabled.
+networks sorted by signal, and buttons **Scan**, **Hidden…**, **Disconnect**,
+**Turn Wi-Fi on**, plus **Forget** for known networks. Connecting to a secured
+network asks for a passphrase (validated to at least 8 characters); open
+networks connect directly. **Hidden…** opens a dialog for a hidden network's
+SSID and an optional passphrase (at least 8 characters when present).
+
+When the machine has more than one Wi-Fi interface, an **Interface** selector
+appears at the top and all GUI operations act on the selected interface. With
+a single interface the selector is hidden.
+
+Network operations run on a worker thread outside the GTK main loop; while
+busy, a spinner is shown and buttons are disabled.
 
 Animations (row fade-in and pulsing dot) are turned off when `GTK_ANIMATION=0`
 or when animations are disabled in GTK (`gtk-enable-animations=false`).
@@ -147,7 +154,11 @@ iwctl station wlan2 show
   UTF-8, spaces in SSIDs, long names, and hidden networks; it uses
   `get-networks rssi-dbms`. When connecting it calls
   `iwctl --dont-ask --passphrase ...` so it never prompts on stdin.
-- The interface name is never hardcoded — it is discovered on every run.
+- The interface name is never hardcoded — available interfaces are discovered
+  on every run (`Iwd::devices()`), and operations target a specific interface
+  (`Iwd::with_device()`); the GUI lets you pick one when there are several.
+- Hidden networks can be joined via `Iwd::connect_hidden()` (D-Bus
+  `Station.ConnectHiddenNetwork`, `iwctl station <dev> connect-hidden`).
 
 ## Performance (measured 2026-12-23 on the development machine)
 
@@ -201,9 +212,9 @@ from the release build (`opt-level = "z"`, `lto = "fat"`, `strip = true`).
 
 ## Limitations and untested paths
 
-- Connecting with a passphrase through the D-Bus agent and `forget` have not
-  been tested against a real network (it would disconnect the development
-  machine).
+- Connecting with a passphrase through the D-Bus agent, `connect_hidden`,
+  and `forget` have not been tested against a real network (it would
+  disconnect the development machine).
 - `--toggle` was run once by mistake during development: it turned the radio
   off and the adapter was renamed from `wlan0` to `wlan2`. The code does not
   bind to interface names, but treat the radio behavior as intentional.

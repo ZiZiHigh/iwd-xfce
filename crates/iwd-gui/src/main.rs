@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{
-    Align, Box as GtkBox, Button, Dialog, Entry, IconSize, Image, InputPurpose, Label, ListBox,
-    ListBoxRow, Orientation, PolicyType, ResponseType, ScrolledWindow, SelectionMode, ShadowType,
-    Spinner, Window, WindowType,
+    Align, Box as GtkBox, Button, ComboBoxText, Dialog, Entry, IconSize, Image, InputPurpose,
+    Label, ListBox, ListBoxRow, Orientation, PolicyType, ResponseType, ScrolledWindow,
+    SelectionMode, ShadowType, Spinner, Window, WindowType,
 };
 use iwd_core::{Iwd, Network, Status};
 
@@ -167,6 +167,23 @@ entry {
 entry:focus {
     border-color: #34d399;
 }
+.device-row label {
+    color: #8ea2b8;
+    font-size: 9pt;
+}
+.device-row combobox button {
+    background-image: none;
+    background-color: #1f2a38;
+    color: #dbe7f3;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+    padding: 4px 8px;
+    box-shadow: none;
+    text-shadow: none;
+}
+.device-row combobox button:hover {
+    background-color: #293747;
+}
 .no-anim .pulse-dot, .no-anim .row, .no-anim .btn {
     animation: none;
     transition: none;
@@ -182,8 +199,11 @@ struct Ui {
     dot: Label,
     spinner: Spinner,
     scan_btn: Button,
+    hidden_btn: Button,
     disconnect_btn: Button,
     power_btn: Button,
+    device_row: GtkBox,
+    device_combo: ComboBoxText,
     error_label: Label,
     list: ListBox,
     empty_label: Label,
@@ -191,6 +211,8 @@ struct Ui {
     busy: Rc<Cell<bool>>,
     powered: Rc<Cell<bool>>,
     connected: Rc<Cell<bool>>,
+    selected_device: Rc<RefCell<Option<String>>>,
+    syncing_device: Rc<Cell<bool>>,
     anim: bool,
 }
 
@@ -220,6 +242,30 @@ where
     });
 }
 
+fn validate_hidden(ssid: &str, pass: &str) -> Result<(String, Option<String>), &'static str> {
+    let ssid = ssid.trim();
+    if ssid.is_empty() {
+        return Err("SSID cannot be empty.");
+    }
+    if !pass.is_empty() && pass.chars().count() < 8 {
+        return Err("Passphrase must be at least 8 characters.");
+    }
+    let pass = if pass.is_empty() {
+        None
+    } else {
+        Some(pass.to_string())
+    };
+    Ok((ssid.to_string(), pass))
+}
+
+fn open_selected(device: Option<&str>) -> Result<Iwd, String> {
+    match device {
+        Some(d) => Iwd::with_device(d),
+        None => Iwd::new(),
+    }
+    .map_err(|e| e.to_string())
+}
+
 impl Ui {
     fn set_error(&self, msg: Option<&str>) {
         match msg {
@@ -234,9 +280,11 @@ impl Ui {
     fn set_busy(&self, busy: bool) {
         self.busy.set(busy);
         self.scan_btn.set_sensitive(!busy && self.powered.get());
+        self.hidden_btn.set_sensitive(!busy && self.powered.get());
         self.disconnect_btn
             .set_sensitive(!busy && self.connected.get());
         self.power_btn.set_sensitive(!busy);
+        self.device_combo.set_sensitive(!busy);
         if busy && self.anim {
             self.spinner.set_visible(true);
             self.spinner.start();
@@ -357,6 +405,36 @@ impl Ui {
         self.list.show_all();
     }
 
+    fn populate_devices(&self, devices: &[String]) {
+        self.syncing_device.set(true);
+        self.device_combo.remove_all();
+        for device in devices {
+            self.device_combo.append_text(device);
+        }
+        if let Some(first) = devices.first() {
+            self.device_combo.set_active(Some(0));
+            *self.selected_device.borrow_mut() = Some(first.clone());
+        }
+        if devices.len() > 1 {
+            self.device_row.show_all();
+        } else {
+            self.device_row.hide();
+        }
+        self.syncing_device.set(false);
+    }
+
+    fn load_devices(&self) {
+        let ui = self.clone();
+        spawn_bg(
+            || Iwd::devices().map_err(|e| e.to_string()),
+            move |res| match res {
+                Ok(devices) => ui.populate_devices(&devices),
+                Err(e) => ui.set_error(Some(&e)),
+            },
+        );
+        self.refresh(false);
+    }
+
     fn refresh(&self, scan: bool) {
         if self.busy.get() {
             return;
@@ -369,9 +447,10 @@ impl Ui {
             "Loading…"
         });
         let ui = self.clone();
+        let device = self.selected_device.borrow().clone();
         spawn_bg(
             move || -> Result<(Status, Vec<Network>, Option<String>), String> {
-                let iwd = Iwd::new().map_err(|e| e.to_string())?;
+                let iwd = open_selected(device.as_deref())?;
                 let scan_err = if scan {
                     iwd.scan_and_wait(Duration::from_secs(10))
                         .err()
@@ -434,9 +513,10 @@ impl Ui {
         self.set_busy(true);
         self.subtitle.set_text(busy_text);
         let ui = self.clone();
+        let device = self.selected_device.borrow().clone();
         spawn_bg(
             move || -> Result<(Status, Vec<Network>), String> {
-                let iwd = Iwd::new().map_err(|e| e.to_string())?;
+                let iwd = open_selected(device.as_deref())?;
                 work(&iwd)?;
                 let status = iwd.status().map_err(|e| e.to_string())?;
                 let nets = if status.powered {
@@ -526,6 +606,84 @@ impl Ui {
             } else {
                 dlg.close();
             }
+        });
+    }
+
+    fn show_hidden_dialog(&self) {
+        if self.busy.get() {
+            return;
+        }
+        let dialog = Dialog::new();
+        dialog.set_title("Connect to hidden network");
+        dialog.set_transient_for(Some(&self.window));
+        dialog.set_modal(true);
+        dialog.set_default_size(350, -1);
+        dialog.add_button("Cancel", ResponseType::Cancel);
+        let accept = dialog.add_button("Connect", ResponseType::Accept);
+        accept.style_context().add_class("suggested-action");
+
+        let content = dialog.content_area();
+        content.set_spacing(10);
+        content.set_border_width(16);
+
+        let info = Label::new(Some(
+            "Enter the hidden network's SSID. Leave the passphrase empty for an open network.",
+        ));
+        info.set_xalign(0.0);
+        info.set_line_wrap(true);
+        info.set_max_width_chars(40);
+        info.style_context().add_class("dialog-info");
+
+        let ssid_entry = Entry::new();
+        ssid_entry.set_placeholder_text(Some("SSID"));
+        ssid_entry.set_width_chars(24);
+        let pass_entry = Entry::new();
+        pass_entry.set_placeholder_text(Some("Passphrase (optional)"));
+        pass_entry.set_visibility(false);
+        pass_entry.set_input_purpose(InputPurpose::Password);
+        pass_entry.set_activates_default(true);
+        pass_entry.set_width_chars(24);
+
+        let err = Label::new(None);
+        err.set_xalign(0.0);
+        err.set_line_wrap(true);
+        err.style_context().add_class("form-error");
+        err.set_no_show_all(true);
+        err.set_visible(false);
+
+        content.pack_start(&info, false, false, 0);
+        content.pack_start(&ssid_entry, false, false, 0);
+        content.pack_start(&pass_entry, false, false, 0);
+        content.pack_start(&err, false, false, 0);
+        dialog.set_default_response(ResponseType::Accept);
+        dialog.show_all();
+        err.set_visible(false);
+        ssid_entry.grab_focus();
+
+        let ui = self.clone();
+        dialog.connect_response(move |dlg, resp| {
+            if resp == ResponseType::Accept {
+                match validate_hidden(&ssid_entry.text(), &pass_entry.text()) {
+                    Ok((ssid, pass)) => {
+                        dlg.close();
+                        ui.connect_hidden_now(ssid, pass);
+                    }
+                    Err(msg) => {
+                        err.set_text(msg);
+                        err.set_visible(true);
+                    }
+                }
+            } else {
+                dlg.close();
+            }
+        });
+    }
+
+    fn connect_hidden_now(&self, ssid: String, passphrase: Option<String>) {
+        let busy_text = "Connecting to hidden network…".to_string();
+        self.run_and_reload(&busy_text, move |iwd| {
+            iwd.connect_hidden(&ssid, passphrase.as_deref())
+                .map_err(|e| e.to_string())
         });
     }
 
@@ -754,20 +912,34 @@ fn main() {
     top.pack_start(&dot, false, false, 0);
     top.pack_start(&spinner, false, false, 0);
 
+    let device_row = GtkBox::new(Orientation::Horizontal, 8);
+    device_row.style_context().add_class("device-row");
+    device_row.set_no_show_all(true);
+    let device_label = Label::new(Some("Interface"));
+    let device_combo = ComboBoxText::new();
+    device_combo.set_hexpand(true);
+    device_row.pack_start(&device_label, false, false, 0);
+    device_row.pack_start(&device_combo, true, true, 0);
+
     let actions = GtkBox::new(Orientation::Horizontal, 8);
     let scan_btn = Button::with_label("Scan");
     scan_btn.style_context().add_class("btn");
     scan_btn.style_context().add_class("primary");
+    let hidden_btn = Button::with_label("Hidden…");
+    hidden_btn.style_context().add_class("btn");
+    hidden_btn.set_tooltip_text(Some("Connect to a hidden network"));
     let disconnect_btn = Button::with_label("Disconnect");
     disconnect_btn.style_context().add_class("btn");
     let power_btn = Button::with_label("Turn Wi-Fi on");
     power_btn.style_context().add_class("btn");
     power_btn.style_context().add_class("primary");
     actions.pack_start(&scan_btn, false, false, 0);
+    actions.pack_start(&hidden_btn, false, false, 0);
     actions.pack_start(&disconnect_btn, false, false, 0);
     actions.pack_start(&power_btn, false, false, 0);
 
     header.pack_start(&top, false, false, 0);
+    header.pack_start(&device_row, false, false, 0);
     header.pack_start(&actions, false, false, 0);
     root.pack_start(&header, false, false, 0);
 
@@ -808,8 +980,11 @@ fn main() {
         dot,
         spinner,
         scan_btn: scan_btn.clone(),
+        hidden_btn: hidden_btn.clone(),
         disconnect_btn: disconnect_btn.clone(),
         power_btn: power_btn.clone(),
+        device_row,
+        device_combo: device_combo.clone(),
         error_label,
         list,
         empty_label,
@@ -817,12 +992,35 @@ fn main() {
         busy: Rc::new(Cell::new(false)),
         powered: Rc::new(Cell::new(true)),
         connected: Rc::new(Cell::new(false)),
+        selected_device: Rc::new(RefCell::new(None)),
+        syncing_device: Rc::new(Cell::new(false)),
         anim,
     };
 
     {
         let ui = ui.clone();
         scan_btn.connect_clicked(move |_| ui.refresh(true));
+    }
+    {
+        let ui = ui.clone();
+        hidden_btn.connect_clicked(move |_| ui.show_hidden_dialog());
+    }
+    {
+        let ui = ui.clone();
+        device_combo.connect_changed(move |combo| {
+            if ui.syncing_device.get() {
+                return;
+            }
+            let Some(text) = combo.active_text() else {
+                return;
+            };
+            let device = text.to_string();
+            if ui.selected_device.borrow().as_deref() == Some(device.as_str()) {
+                return;
+            }
+            *ui.selected_device.borrow_mut() = Some(device);
+            ui.refresh(false);
+        });
     }
     {
         let ui = ui.clone();
@@ -838,6 +1036,7 @@ fn main() {
     });
 
     window.show_all();
+    ui.device_row.hide();
     ui.set_busy(false);
     ui.apply_status(&Status {
         device: String::new(),
@@ -845,6 +1044,25 @@ fn main() {
         powered: true,
         ..Default::default()
     });
-    ui.refresh(false);
+    ui.load_devices();
     gtk::main();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hidden_input_validation() {
+        assert_eq!(
+            validate_hidden("  cafe  ", ""),
+            Ok(("cafe".to_string(), None))
+        );
+        assert_eq!(
+            validate_hidden("cafe", "correct-horse"),
+            Ok(("cafe".to_string(), Some("correct-horse".to_string())))
+        );
+        assert!(validate_hidden("   ", "").is_err());
+        assert!(validate_hidden("cafe", "short").is_err());
+    }
 }

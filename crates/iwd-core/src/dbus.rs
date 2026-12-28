@@ -104,7 +104,8 @@ fn get_path(props: &HashMap<String, OwnedVariant>, key: &str) -> Option<OwnedObj
     })
 }
 
-fn find_station(objects: &ManagedObjects) -> Option<Station> {
+fn collect_stations(objects: &ManagedObjects) -> Vec<Station> {
+    let mut stations = Vec::new();
     for (path, ifaces) in objects {
         let Some(st) = iface_props(ifaces, IWD_STATION) else {
             continue;
@@ -115,7 +116,7 @@ fn find_station(objects: &ManagedObjects) -> Option<Station> {
         let Some(device) = get_str(dev, "Name") else {
             continue;
         };
-        return Some(Station {
+        stations.push(Station {
             path: path.clone(),
             device,
             powered: get_bool(dev, "Powered").unwrap_or(true),
@@ -124,7 +125,13 @@ fn find_station(objects: &ManagedObjects) -> Option<Station> {
             connected: get_path(st, "ConnectedNetwork"),
         });
     }
-    None
+    stations
+}
+
+fn find_station(objects: &ManagedObjects, device: &str) -> Option<Station> {
+    collect_stations(objects)
+        .into_iter()
+        .find(|st| st.device == device)
 }
 
 async fn managed(conn: &Connection) -> Result<ManagedObjects> {
@@ -156,13 +163,19 @@ fn is_direct_child(parent: &str, child: &str) -> bool {
         .unwrap_or(false)
 }
 
-pub fn discover() -> Result<String> {
+pub fn list_devices() -> Result<Vec<String>> {
     zbus::block_on(async {
         let conn = Connection::system().await.map_err(crate::map_dbus)?;
         let objects = managed(&conn).await?;
-        find_station(&objects)
+        let mut devices: Vec<String> = collect_stations(&objects)
+            .into_iter()
             .map(|st| st.device)
-            .ok_or(Error::NoDevice)
+            .collect();
+        devices.sort();
+        if devices.is_empty() {
+            return Err(Error::NoDevice);
+        }
+        Ok(devices)
     })
 }
 
@@ -170,7 +183,7 @@ pub fn status(device: &str) -> Result<Status> {
     zbus::block_on(async {
         let conn = Connection::system().await.map_err(crate::map_dbus)?;
         let objects = managed(&conn).await?;
-        let station = find_station(&objects).ok_or(Error::NoDevice)?;
+        let station = find_station(&objects, device).ok_or(Error::NoDevice)?;
 
         let mut status = Status {
             device: device.to_string(),
@@ -212,11 +225,10 @@ pub fn list_networks(device: &str) -> Result<Vec<Network>> {
     zbus::block_on(async {
         let conn = Connection::system().await.map_err(crate::map_dbus)?;
         let objects = managed(&conn).await?;
-        let station = find_station(&objects).ok_or(Error::NoDevice)?;
+        let station = find_station(&objects, device).ok_or(Error::NoDevice)?;
         if !station.powered {
             return Ok(Vec::new());
         }
-        let _ = device;
 
         let known_names: HashSet<String> = objects
             .values()
@@ -255,8 +267,7 @@ pub fn scan(device: &str) -> Result<()> {
     zbus::block_on(async {
         let conn = Connection::system().await.map_err(crate::map_dbus)?;
         let objects = managed(&conn).await?;
-        let station = find_station(&objects).ok_or(Error::NoDevice)?;
-        let _ = device;
+        let station = find_station(&objects, device).ok_or(Error::NoDevice)?;
         let p = proxy(&conn, station.path.as_str(), IWD_STATION).await?;
         zr(p.call::<_, _, ()>("Scan", &()).await)
     })
@@ -266,21 +277,20 @@ pub fn disconnect(device: &str) -> Result<()> {
     zbus::block_on(async {
         let conn = Connection::system().await.map_err(crate::map_dbus)?;
         let objects = managed(&conn).await?;
-        let station = find_station(&objects).ok_or(Error::NoDevice)?;
-        let _ = device;
+        let station = find_station(&objects, device).ok_or(Error::NoDevice)?;
         let p = proxy(&conn, station.path.as_str(), IWD_STATION).await?;
         zr(p.call::<_, _, ()>("Disconnect", &()).await)
     })
 }
 
 pub fn connect(device: &str, ssid: &str, passphrase: Option<&str>) -> Result<()> {
+    let device = device.to_string();
     let ssid = ssid.to_string();
     let passphrase = passphrase.map(str::to_string);
-    let _ = device;
     zbus::block_on(async move {
         let conn = Connection::system().await.map_err(crate::map_dbus)?;
         let objects = managed(&conn).await?;
-        let station = find_station(&objects).ok_or(Error::NoDevice)?;
+        let station = find_station(&objects, &device).ok_or(Error::NoDevice)?;
 
         let mut found = None;
         for (path, ifaces) in &objects {
@@ -330,7 +340,7 @@ pub fn connect(device: &str, ssid: &str, passphrase: Option<&str>) -> Result<()>
 
         // Network.Connect returns after the attempt; make sure we did not end disconnected.
         let after = managed(&conn).await?;
-        if let Some(st) = find_station(&after)
+        if let Some(st) = find_station(&after, &device)
             && (st.state == "disconnected" || st.state == "disconnecting")
         {
             return Err(Error::Iwd(format!(
@@ -342,16 +352,16 @@ pub fn connect(device: &str, ssid: &str, passphrase: Option<&str>) -> Result<()>
 }
 
 pub fn connect_hidden(device: &str, ssid: &str, passphrase: Option<&str>) -> Result<()> {
+    let device = device.to_string();
     let ssid = ssid.trim().to_string();
     if ssid.is_empty() {
         return Err(Error::Iwd("SSID cannot be empty".into()));
     }
     let passphrase = passphrase.filter(|p| !p.is_empty()).map(str::to_string);
-    let _ = device;
     zbus::block_on(async move {
         let conn = Connection::system().await.map_err(crate::map_dbus)?;
         let objects = managed(&conn).await?;
-        let station = find_station(&objects).ok_or(Error::NoDevice)?;
+        let station = find_station(&objects, &device).ok_or(Error::NoDevice)?;
 
         let mut agent_registered = false;
         if passphrase.is_some() {
@@ -380,7 +390,7 @@ pub fn connect_hidden(device: &str, ssid: &str, passphrase: Option<&str>) -> Res
         zr(result)?;
 
         let after = managed(&conn).await?;
-        if let Some(st) = find_station(&after)
+        if let Some(st) = find_station(&after, &device)
             && (st.state == "disconnected" || st.state == "disconnecting")
         {
             return Err(Error::Iwd(format!(
@@ -413,8 +423,7 @@ pub fn set_powered(device: &str, on: bool) -> Result<()> {
     zbus::block_on(async {
         let conn = Connection::system().await.map_err(crate::map_dbus)?;
         let objects = managed(&conn).await?;
-        let station = find_station(&objects).ok_or(Error::NoDevice)?;
-        let _ = device;
+        let station = find_station(&objects, device).ok_or(Error::NoDevice)?;
         let p = proxy(&conn, station.path.as_str(), IWD_DEVICE).await?;
         p.set_property("Powered", on)
             .await

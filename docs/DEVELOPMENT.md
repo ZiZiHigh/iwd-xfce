@@ -74,9 +74,13 @@ applet is a short-lived process. Data types (`Status`, `Network`) are both
 
 ### D-Bus backend (`dbus.rs`)
 
-- `discover()`: `org.freedesktop.DBus.ObjectManager.GetManagedObjects` at `/`
-  on destination `net.connman.iwd`, finds the first object implementing
-  `net.connman.iwd.Station`.
+- `list_devices()`: `org.freedesktop.DBus.ObjectManager.GetManagedObjects` at
+  `/` on destination `net.connman.iwd`, collects every object implementing
+  `net.connman.iwd.Station` and returns the sorted interface names from its
+  `Device.Name`. `find_station(objects, device)` selects the station by name;
+  every operation (`status`, `list_networks`, `scan`, `connect`,
+  `connect_hidden`, `disconnect`, `set_powered`) uses it, so multiple adapters
+  are addressed independently.
 - `status()`: reads `Station` properties (`State`, `ConnectedNetwork`,
   `Scanning`, `Powered`); `ConnectedNetwork` is an object path to the `Network`
   object, from which it reads `Name`, `Type`, `SignalStrength`; IPv4 is filled
@@ -94,6 +98,9 @@ applet is a short-lived process. Data types (`Status`, `Network`) are both
   `Station.Connect(network_path)`. The agent implements
   `RequestPassphrase(object)` via `#[zbus::interface]`. The registration is
   removed when done.
+- `connect_hidden(device, ssid, passphrase)`: trims and validates the SSID,
+  registers the agent when a passphrase is supplied, and calls
+  `Station.ConnectHiddenNetwork(ssid)` on the selected station.
 - `forget(ssid)`: `KnownNetwork.Forget()` on the known network object.
 - `set_powered(device, on)`: `Station.Powered` via `Properties.Set`.
 
@@ -116,8 +123,11 @@ real `iwctl`:
   0..=100. Older output with stars gives `rssi: None` and estimated percent.
 - Hidden networks: empty name → `ssid: ""`, `hidden: true`. The GUI shows them
   as "Hidden network" without a Connect button.
+- `list_devices()` returns sorted station-mode interfaces from `iwctl device
+  list`.
 - `connect()` calls `iwctl --dont-ask --passphrase <pass> station <dev>
-  connect <ssid>` (or without `--passphrase` for open networks). The SSID is a
+  connect <ssid>` (or without `--passphrase` for open networks).
+  `connect_hidden()` uses `connect-hidden <ssid>` the same way. The SSID is a
   separate `Command::arg` argument, no shell.
 
 ### Adding new operations
@@ -174,8 +184,15 @@ where
 touch widgets. `glib::MainContext::invoke` cannot be used — it requires a
 `Send + 'static` closure, and widgets aren't `Send`.
 
-`refresh(scan)` creates a new `Iwd`, optionally calls `scan_and_wait(10 s)`,
-then `status()` and `list_networks()`. During that `set_busy(true)` shows a
+On startup `load_devices()` fetches `Iwd::devices()` in a worker and fills the
+**Interface** combo box; the row is hidden when there is only one interface.
+The selected device is stored in `selected_device` (`Rc<RefCell<Option<String>>>`)
+and every worker opens its backend through `open_selected()` (`Iwd::with_device`
+or `Iwd::new`). `syncing_device` suppresses the combo's `changed` handler while
+the list is populated programmatically.
+
+`refresh(scan)` opens `Iwd` for the selected interface, optionally calls
+`scan_and_wait(10 s)`, then `status()` and `list_networks()`. During that `set_busy(true)` shows a
 spinner and disables buttons. Errors go to the error label (`set_error`).
 
 ### Passphrase dialog
@@ -186,6 +203,13 @@ with `add_button`, an entry with `visibility(false)`, an error label, and
 validates at least 8 characters before calling `connect_now`. On success the
 dialog closes and reloads. For an open network `connect_now` is called directly
 with `None`.
+
+### Hidden network dialog
+
+**Hidden…** opens `show_hidden_dialog` with an SSID entry and an optional
+passphrase entry. `validate_hidden()` trims the SSID, rejects an empty SSID and
+a non-empty passphrase shorter than 8 characters, and returns the values for
+`connect_hidden_now()` / `Iwd::connect_hidden()`.
 
 ### Animations
 

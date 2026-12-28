@@ -77,23 +77,46 @@ pub struct Iwd {
 }
 
 impl Iwd {
-    /// Finds the wireless station. Prefers D-Bus, falls back to `iwctl device list`.
-    pub fn new() -> Result<Self> {
-        match dbus::discover() {
-            Ok(device) => Ok(Self {
-                device,
-                backend: Backend::Dbus,
+    /// Lists all wireless interfaces in station mode. Prefers D-Bus, falls back to `iwctl`.
+    pub fn devices() -> Result<Vec<String>> {
+        let dbus_err = match dbus::list_devices() {
+            Ok(devices) => return Ok(devices),
+            Err(e) => e,
+        };
+        match iwctl::list_devices() {
+            Ok(devices) => Ok(devices),
+            Err(iwctl_err) => Err(match dbus_err {
+                Error::NoDevice => Error::NoDevice,
+                other => Error::Unavailable(format!("D-Bus: {other}; iwctl: {iwctl_err}")),
             }),
-            Err(dbus_err) => match iwctl::discover() {
-                Ok(device) => Ok(Self {
-                    device,
-                    backend: Backend::Iwctl,
-                }),
-                Err(iwctl_err) => Err(Error::Unavailable(format!(
-                    "D-Bus: {dbus_err}; iwctl: {iwctl_err}"
-                ))),
-            },
         }
+    }
+
+    /// Opens the first wireless station. Prefers D-Bus, falls back to `iwctl device list`.
+    pub fn new() -> Result<Self> {
+        let device = Self::devices()?.into_iter().next().ok_or(Error::NoDevice)?;
+        Self::with_device(&device)
+    }
+
+    /// Opens a specific wireless interface (e.g. `wlan0`, `wlan2`).
+    pub fn with_device(device: &str) -> Result<Self> {
+        if let Ok(devices) = dbus::list_devices()
+            && devices.iter().any(|d| d == device)
+        {
+            return Ok(Self {
+                device: device.to_string(),
+                backend: Backend::Dbus,
+            });
+        }
+        if let Ok(devices) = iwctl::list_devices()
+            && devices.iter().any(|d| d == device)
+        {
+            return Ok(Self {
+                device: device.to_string(),
+                backend: Backend::Iwctl,
+            });
+        }
+        Err(Error::NotFound(device.to_string()))
     }
 
     pub fn device(&self) -> &str {
