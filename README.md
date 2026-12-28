@@ -89,10 +89,10 @@ unless you want that.
 ## GUI
 
 `iwd-gui` opens a window with the connection status, current network, nearby
-networks sorted by signal, and buttons **Scan**, **Hidden…**, **Disconnect**,
-**Turn Wi-Fi on**, plus **Forget** for known networks. Connecting to a secured
+networks sorted by signal, and buttons **Scan**, **Hidden network**,
+**Disconnect**, **Turn Wi-Fi on**, plus **Forget** for known networks. Connecting to a secured
 network asks for a passphrase (validated to at least 8 characters); open
-networks connect directly. **Hidden…** opens a dialog for a hidden network's
+networks connect directly. **Hidden network** opens a dialog for a hidden network's
 SSID and an optional passphrase (at least 8 characters when present).
 
 When the machine has more than one Wi-Fi interface, an **Interface** selector

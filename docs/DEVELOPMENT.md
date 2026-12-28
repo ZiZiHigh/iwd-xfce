@@ -206,7 +206,7 @@ with `None`.
 
 ### Hidden network dialog
 
-**Hidden…** opens `show_hidden_dialog` with an SSID entry and an optional
+**Hidden network** opens `show_hidden_dialog` with an SSID entry and an optional
 passphrase entry. `validate_hidden()` trims the SSID, rejects an empty SSID and
 a non-empty passphrase shorter than 8 characters, and returns the values for
 `connect_hidden_now()` / `Iwd::connect_hidden()`.

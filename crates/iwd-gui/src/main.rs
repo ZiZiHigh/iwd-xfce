@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{
-    Align, Box as GtkBox, Button, ComboBoxText, Dialog, Entry, IconSize, Image, InputPurpose,
+    Align, Box as GtkBox, Button, ComboBoxText, Dialog, Entry, Grid, IconSize, Image, InputPurpose,
     Label, ListBox, ListBoxRow, Orientation, PolicyType, ResponseType, ScrolledWindow,
     SelectionMode, ShadowType, Spinner, Window, WindowType,
 };
@@ -637,12 +637,14 @@ impl Ui {
         let ssid_entry = Entry::new();
         ssid_entry.set_placeholder_text(Some("SSID"));
         ssid_entry.set_width_chars(24);
+        ssid_entry.set_hexpand(true);
         let pass_entry = Entry::new();
         pass_entry.set_placeholder_text(Some("Passphrase (optional)"));
         pass_entry.set_visibility(false);
         pass_entry.set_input_purpose(InputPurpose::Password);
         pass_entry.set_activates_default(true);
         pass_entry.set_width_chars(24);
+        pass_entry.set_hexpand(true);
 
         let err = Label::new(None);
         err.set_xalign(0.0);
@@ -914,18 +916,22 @@ fn main() {
 
     let device_row = GtkBox::new(Orientation::Horizontal, 8);
     device_row.style_context().add_class("device-row");
-    device_row.set_no_show_all(true);
     let device_label = Label::new(Some("Interface"));
     let device_combo = ComboBoxText::new();
     device_combo.set_hexpand(true);
     device_row.pack_start(&device_label, false, false, 0);
     device_row.pack_start(&device_combo, true, true, 0);
 
-    let actions = GtkBox::new(Orientation::Horizontal, 8);
+    // 2x2 grid instead of one row so four buttons fit and adapt to the window width.
+    let actions = Grid::new();
+    actions.set_column_homogeneous(true);
+    actions.set_row_homogeneous(true);
+    actions.set_column_spacing(8);
+    actions.set_row_spacing(8);
     let scan_btn = Button::with_label("Scan");
     scan_btn.style_context().add_class("btn");
     scan_btn.style_context().add_class("primary");
-    let hidden_btn = Button::with_label("Hidden…");
+    let hidden_btn = Button::with_label("Hidden network");
     hidden_btn.style_context().add_class("btn");
     hidden_btn.set_tooltip_text(Some("Connect to a hidden network"));
     let disconnect_btn = Button::with_label("Disconnect");
@@ -933,10 +939,13 @@ fn main() {
     let power_btn = Button::with_label("Turn Wi-Fi on");
     power_btn.style_context().add_class("btn");
     power_btn.style_context().add_class("primary");
-    actions.pack_start(&scan_btn, false, false, 0);
-    actions.pack_start(&hidden_btn, false, false, 0);
-    actions.pack_start(&disconnect_btn, false, false, 0);
-    actions.pack_start(&power_btn, false, false, 0);
+    for btn in [&scan_btn, &hidden_btn, &disconnect_btn, &power_btn] {
+        btn.set_hexpand(true);
+    }
+    actions.attach(&scan_btn, 0, 0, 1, 1);
+    actions.attach(&hidden_btn, 1, 0, 1, 1);
+    actions.attach(&disconnect_btn, 0, 1, 1, 1);
+    actions.attach(&power_btn, 1, 1, 1, 1);
 
     header.pack_start(&top, false, false, 0);
     header.pack_start(&device_row, false, false, 0);
